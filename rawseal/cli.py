@@ -1,0 +1,512 @@
+"""Command-line interface for rawseal.
+
+Subcommands:
+* ``rawseal seal``: compress and verify pending closed hour files.
+* ``rawseal manifest``: build or list daily hash-chained manifests.
+* ``rawseal verify``: verify manifest hash chain and sealed file digests.
+* ``rawseal cat``: stream events in global ``seq`` order for a time window or day.
+* ``rawseal tail``: read durable events up to ``state/flushed.json`` (optionally following).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+import time
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .fsutil import InstanceLocked
+from .manifest import (
+    DEFAULT_RESTART_EVENT,
+    NotReady,
+    build_manifest,
+    load_manifest,
+    manifest_days,
+    verify_chain,
+    verify_coverage,
+    verify_files,
+)
+from .paths import validate_key, validate_stream
+from .reader import TailReader, iter_events
+from .record import DEFAULT_MAX_RECORD_BYTES, RecordTooLong, encode
+from .sealer import Ownership, seal_pending
+from .timeutil import day_start_ms, next_day, parse_time_ms, validate_day
+from .zst import DEFAULT_LEVEL, DEFAULT_WINDOW_LOG
+
+
+def _store_dirs(args: argparse.Namespace) -> tuple[Path, Path, Path, Path]:
+    store = Path(args.store)
+    raw_dir = Path(args.raw_dir) if getattr(args, "raw_dir", None) else store / "raw"
+    state_dir = Path(args.state_dir) if getattr(args, "state_dir", None) else store / "state"
+    manifest_dir = (
+        Path(args.manifest_dir) if getattr(args, "manifest_dir", None) else store / "manifests"
+    )
+    return store, raw_dir, state_dir, manifest_dir
+
+
+def _validate_streams_and_keys(
+    streams: Sequence[str] | None = None,
+    keys: Sequence[str] | None = None,
+) -> None:
+    if streams:
+        for stream in streams:
+            validate_stream(stream)
+    if keys:
+        for key in keys:
+            validate_key(key)
+
+
+def _cmd_seal(args: argparse.Namespace) -> int:
+    _store, raw_dir, _state_dir, _manifest_dir = _store_dirs(args)
+    if args.owner_group and not args.owner_user:
+        print("error: --owner-group requires --owner-user", file=sys.stderr)
+        return 2
+    if args.max_files is not None and args.max_files < 0:
+        print("error: --max-files must be non-negative", file=sys.stderr)
+        return 2
+    try:
+        _validate_streams_and_keys(streams=args.stream)
+        owner = (
+            Ownership.from_names(args.owner_user, args.owner_group or "")
+            if args.owner_user
+            else None
+        )
+    except (KeyError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    try:
+        report = seal_pending(
+            raw_dir,
+            level=args.level,
+            window_log=args.window_log,
+            owner=owner,
+            max_files=args.max_files,
+            streams=args.stream,
+            max_record_bytes=args.max_record_bytes,
+        )
+    except InstanceLocked as exc:
+        if args.json:
+            print(
+                json.dumps(
+                    {"sealed": [], "repaired": [], "errors": [str(exc)], "cpu_s": 0.0},
+                    indent=2,
+                )
+            )
+        else:
+            print(f"error: {exc}", file=sys.stderr)
+        return 1
+    payload = {
+        "sealed": report.sealed,
+        "repaired": report.repaired,
+        "errors": report.errors,
+        "cpu_s": round(report.cpu_s, 3),
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(
+            f"sealed={len(report.sealed)} repaired={len(report.repaired)} "
+            f"errors={len(report.errors)} cpu_s={payload['cpu_s']}"
+        )
+        for item in report.repaired:
+            print(f"repaired: {item}")
+        for err in report.errors:
+            print(f"error: {err}", file=sys.stderr)
+    return 1 if report.errors else 0
+
+
+def _cmd_manifest(args: argparse.Namespace) -> int:
+    _store, raw_dir, _state_dir, manifest_dir = _store_dirs(args)
+    if args.list:
+        days = manifest_days(manifest_dir)
+        if args.json:
+            print(json.dumps(days, indent=2))
+        else:
+            for day in days:
+                print(day)
+        return 0
+    if not args.day:
+        print("error: specify --day YYYY-MM-DD or --list", file=sys.stderr)
+        return 2
+    try:
+        validate_day(args.day)
+        _validate_streams_and_keys(streams=args.stream)
+        _validate_streams_and_keys(streams=args.required_stream)
+        if args.restart_stream is not None:
+            validate_stream(args.restart_stream)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    restart_event: str | None = args.restart_event if args.restart_event != "" else None
+    try:
+        manifest = build_manifest(
+            raw_dir,
+            manifest_dir,
+            args.day,
+            write=not args.dry_run,
+            streams=args.stream,
+            required_streams=args.required_stream,
+            restart_stream=args.restart_stream,
+            restart_event=restart_event,
+            provisional=args.provisional,
+            strict=args.strict and not args.dry_run,
+            max_record_bytes=args.max_record_bytes,
+        )
+    except (NotReady, InstanceLocked, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(manifest, indent=2))
+    else:
+        comp = manifest["completeness"]
+        totals = manifest["totals"]
+        action = "checked (dry-run)" if args.dry_run else "wrote"
+        kind = "provisional manifest" if args.provisional else "manifest"
+        print(
+            f"{action} {kind} {args.day}: files={totals['files']} "
+            f"lines={totals['lines']} complete={comp['complete']}"
+        )
+        for prob in comp["problems"]:
+            print(f"problem: {prob}", file=sys.stderr)
+    if args.strict and not manifest["completeness"]["complete"]:
+        return 1
+    return 0
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    store, raw_dir, _state_dir, manifest_dir = _store_dirs(args)
+    if args.strict and args.chain_only:
+        print("error: --strict requires the archive inventory; omit --chain-only", file=sys.stderr)
+        return 2
+    if args.day:
+        try:
+            for day in args.day:
+                validate_day(day)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+    chain_problems: list[str] = []
+    file_problems: list[str] = []
+    coverage_problems: list[str] = []
+    checked_days: list[str] = []
+    raw_override = Path(args.raw_dir) if args.raw_dir else None
+
+    if not manifest_dir.is_dir():
+        chain_problems.append(f"manifest directory does not exist: {manifest_dir}")
+    else:
+        existing_days = manifest_days(manifest_dir)
+        chain_problems = verify_chain(manifest_dir)
+        days = args.day if args.day else existing_days
+        if not days and not args.allow_empty:
+            chain_problems.append(f"no manifests found in {manifest_dir}")
+        elif not args.chain_only:
+            for day in days:
+                man = load_manifest(manifest_dir, day)
+                if man is None:
+                    file_problems.append(f"{day}: manifest missing or unreadable")
+                    coverage_problems.append(f"{day}: manifest missing or unreadable")
+                    continue
+                checked_days.append(day)
+                file_problems.extend(verify_files(store, man, raw_dir=raw_override))
+                coverage_problems.extend(verify_coverage(raw_dir, day, man))
+        else:
+            checked_days = existing_days
+
+    all_problems = chain_problems + file_problems
+    checksums_ok = not all_problems
+    complete = None if args.chain_only else bool(checked_days) and not coverage_problems
+    result: dict[str, Any] = {
+        "ok": checksums_ok and (not args.strict or complete is True),
+        "checksums_ok": checksums_ok,
+        "complete": complete,
+        "coverage_problems": coverage_problems,
+        "days_checked": checked_days,
+        "chain_problems": chain_problems,
+        "file_problems": file_problems,
+    }
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(
+            f"checksums: {'ok' if checksums_ok else 'failed'} ({len(checked_days)} manifest day(s)); "
+            f"completeness: {'not checked' if complete is None else 'complete' if complete else 'incomplete'}"
+        )
+        for prob in all_problems:
+            print(f"error: {prob}", file=sys.stderr)
+        for prob in coverage_problems:
+            print(f"incomplete: {prob}", file=sys.stderr)
+    return 0 if result["ok"] else 1
+
+
+def _handle_broken_pipe() -> int:
+    """Redirect stdout to os.devnull after BrokenPipeError so Python teardown stays silent."""
+    try:
+        devnull_fd = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(devnull_fd, sys.stdout.fileno())
+        finally:
+            os.close(devnull_fd)
+    except (OSError, ValueError, AttributeError):
+        pass
+    return 0
+
+
+def _write_stdout_bytes(data: bytes) -> bool:
+    try:
+        sys.stdout.buffer.write(data)
+        return True
+    except BrokenPipeError:
+        return False
+
+
+def _flush_stdout() -> bool:
+    try:
+        sys.stdout.buffer.flush()
+        return True
+    except BrokenPipeError:
+        return False
+
+
+def _cmd_cat(args: argparse.Namespace) -> int:
+    _store, raw_dir, _state_dir, _manifest_dir = _store_dirs(args)
+    if args.day and (args.start is not None or args.end is not None):
+        print("error: --day cannot be combined with --start or --end", file=sys.stderr)
+        return 2
+    try:
+        _validate_streams_and_keys(streams=args.stream, keys=args.key)
+        if args.day:
+            start_ms = day_start_ms(args.day)
+            end_ms: int | None = day_start_ms(next_day(args.day))
+        else:
+            start_ms = parse_time_ms(args.start) if args.start is not None else 0
+            end_ms = parse_time_ms(args.end) if args.end is not None else None
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.limit is not None and args.limit <= 0:
+        return 0
+    for emitted, ev in enumerate(
+        iter_events(
+            raw_dir,
+            start_ms=start_ms,
+            end_ms=end_ms,
+            streams=args.stream,
+            keys=args.key,
+            max_record_bytes=args.max_record_bytes,
+        ),
+        start=1,
+    ):
+        if not _write_stdout_bytes(encode(ev)):
+            return _handle_broken_pipe()
+        if args.limit is not None and emitted >= args.limit:
+            break
+    if not _flush_stdout():
+        return _handle_broken_pipe()
+    return 0
+
+
+def _cmd_tail(args: argparse.Namespace) -> int:
+    _store, raw_dir, state_dir, _manifest_dir = _store_dirs(args)
+    if not math.isfinite(args.poll_interval) or args.poll_interval < 0:
+        print("error: --poll-interval must be non-negative", file=sys.stderr)
+        return 2
+    if args.max_events <= 0:
+        print("error: --max-events must be positive", file=sys.stderr)
+        return 2
+    try:
+        _validate_streams_and_keys(streams=args.stream, keys=args.key)
+        start_ms = parse_time_ms(args.start) if args.start is not None else 0
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    emitted = 0
+    with TailReader(
+        raw_dir,
+        state_dir,
+        start_ms=start_ms,
+        streams=args.stream,
+        keys=args.key,
+        max_record_bytes=args.max_record_bytes,
+    ) as reader:
+        try:
+            while True:
+                batch_limit = args.max_events
+                if args.limit is not None:
+                    remaining = args.limit - emitted
+                    if remaining <= 0:
+                        break
+                    batch_limit = min(batch_limit, remaining)
+                events = reader.poll(max_events=batch_limit)
+                for ev in events:
+                    if not _write_stdout_bytes(encode(ev)):
+                        return _handle_broken_pipe()
+                    emitted += 1
+                if events and not _flush_stdout():
+                    return _handle_broken_pipe()
+                if args.limit is not None and emitted >= args.limit:
+                    break
+                if not args.follow:
+                    if not events:
+                        break
+                    continue
+                if not events:
+                    time.sleep(args.poll_interval)
+        except KeyboardInterrupt:
+            return 0
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build and return the top-level ``rawseal`` CLI argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="rawseal",
+        description="Crash-safe, append-only raw event archive with zstd sealing and manifests.",
+    )
+    parser.add_argument("--version", action="version", version=f"rawseal {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # seal
+    p_seal = sub.add_parser("seal", help="Compress and verify closed hourly files.")
+    p_seal.add_argument("--store", default=".", help="Archive store root directory (default: .)")
+    p_seal.add_argument("--raw-dir", help="Override raw directory (default: <store>/raw)")
+    p_seal.add_argument(
+        "--level", type=int, default=DEFAULT_LEVEL, help=f"zstd level (default: {DEFAULT_LEVEL})"
+    )
+    p_seal.add_argument(
+        "--window-log",
+        type=int,
+        default=DEFAULT_WINDOW_LOG,
+        help=f"zstd LDM window log (default: {DEFAULT_WINDOW_LOG})",
+    )
+    p_seal.add_argument("--stream", action="append", help="Restrict sealing to stream (repeatable)")
+    p_seal.add_argument("--max-files", type=int, help="Maximum closed files to seal in one pass")
+    p_seal.add_argument("--owner-user", help="POSIX user to hand sealed files over to")
+    p_seal.add_argument(
+        "--owner-group", help="POSIX group for ownership handoff (requires --owner-user)"
+    )
+    p_seal.add_argument("--json", action="store_true", help="Output report as JSON")
+    p_seal.set_defaults(func=_cmd_seal)
+
+    # manifest
+    p_man = sub.add_parser("manifest", help="Build or list daily hash-chained manifests.")
+    p_man.add_argument("--store", default=".", help="Archive store root directory (default: .)")
+    p_man.add_argument("--raw-dir", help="Override raw directory (default: <store>/raw)")
+    p_man.add_argument(
+        "--manifest-dir", help="Override manifest directory (default: <store>/manifests)"
+    )
+    p_man.add_argument("--day", help="UTC date YYYY-MM-DD to build a manifest for")
+    p_man.add_argument("--list", action="store_true", help="List existing manifest dates")
+    p_man.add_argument("--dry-run", action="store_true", help="Compute manifest without writing")
+    p_man.add_argument("--strict", action="store_true", help="Refuse to publish an incomplete manifest")
+    p_man.add_argument(
+        "--provisional", action="store_true", help="Build a separate day snapshot outside the final chain",
+    )
+    p_man.add_argument(
+        "--stream",
+        action="append",
+        help="Restrict dry-run manifest inspection to stream (repeatable; requires --dry-run)",
+    )
+    p_man.add_argument(
+        "--required-stream",
+        action="append",
+        help="Require at least one file per active hour for stream (repeatable)",
+    )
+    p_man.add_argument("--restart-stream", help="Only match restart events in this stream")
+    p_man.add_argument(
+        "--restart-event",
+        default=DEFAULT_RESTART_EVENT,
+        help=f"Control event name marking restarts (default: {DEFAULT_RESTART_EVENT}; '' disables)",
+    )
+    p_man.add_argument("--json", action="store_true", help="Output manifest as JSON")
+    p_man.set_defaults(func=_cmd_manifest)
+
+    # verify
+    p_ver = sub.add_parser("verify", help="Verify manifest hash chain and sealed file digests.")
+    p_ver.add_argument("--store", default=".", help="Archive store root directory (default: .)")
+    p_ver.add_argument("--raw-dir", help="Override raw directory (default: <store>/raw)")
+    p_ver.add_argument(
+        "--manifest-dir", help="Override manifest directory (default: <store>/manifests)"
+    )
+    p_ver.add_argument("--day", action="append", help="Specific UTC day to verify (repeatable)")
+    p_ver.add_argument(
+        "--chain-only",
+        action="store_true",
+        help="Verify manifest hash chain and sidecars without re-hashing sealed files",
+    )
+    p_ver.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="Treat an existing manifest directory with 0 manifests as OK",
+    )
+    p_ver.add_argument("--strict", action="store_true", help="Require checksum integrity and completeness")
+    p_ver.add_argument("--json", action="store_true", help="Output verification result as JSON")
+    p_ver.set_defaults(func=_cmd_verify)
+
+    # cat
+    p_cat = sub.add_parser("cat", help="Emit events in exact global seq order as JSONL.")
+    p_cat.add_argument("--store", default=".", help="Archive store root directory (default: .)")
+    p_cat.add_argument("--raw-dir", help="Override raw directory (default: <store>/raw)")
+    p_cat.add_argument(
+        "--day",
+        help="UTC date YYYY-MM-DD (shorthand for [day, next_day); cannot combine with --start/--end)",
+    )
+    p_cat.add_argument("--start", help="Inclusive start time (epoch ms or ISO-8601 UTC)")
+    p_cat.add_argument("--end", help="Exclusive end time (epoch ms or ISO-8601 UTC)")
+    p_cat.add_argument("--stream", action="append", help="Filter to stream (repeatable)")
+    p_cat.add_argument("--key", action="append", help="Filter to partition key (repeatable)")
+    p_cat.add_argument("--limit", type=int, help="Stop after emitting N events")
+    p_cat.set_defaults(func=_cmd_cat)
+
+    # tail
+    p_tail = sub.add_parser("tail", help="Tail durable events up to state/flushed.json as JSONL.")
+    p_tail.add_argument("--store", default=".", help="Archive store root directory (default: .)")
+    p_tail.add_argument("--raw-dir", help="Override raw directory (default: <store>/raw)")
+    p_tail.add_argument("--state-dir", help="Override state directory (default: <store>/state)")
+    p_tail.add_argument("--start", help="Inclusive start time (epoch ms or ISO-8601 UTC)")
+    p_tail.add_argument("--stream", action="append", help="Filter to stream (repeatable)")
+    p_tail.add_argument("--key", action="append", help="Filter to partition key (repeatable)")
+    p_tail.add_argument(
+        "--max-events", type=int, default=100_000, help="Max events per poll (default: 100000)"
+    )
+    p_tail.add_argument("--follow", action="store_true", help="Keep polling for new events")
+    p_tail.add_argument(
+        "--poll-interval",
+        type=float,
+        default=0.5,
+        help="Seconds to sleep between idle polls when --follow is set (default: 0.5)",
+    )
+    p_tail.add_argument("--limit", type=int, help="Stop after emitting N events")
+    p_tail.set_defaults(func=_cmd_tail)
+
+    for command in (p_seal, p_man, p_cat, p_tail):
+        command.add_argument(
+            "--max-record-bytes", type=int, default=DEFAULT_MAX_RECORD_BYTES,
+            help=f"Maximum JSON record bytes excluding newline (default: {DEFAULT_MAX_RECORD_BYTES})",
+        )
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Entry point for the ``rawseal`` CLI."""
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    if getattr(args, "max_record_bytes", DEFAULT_MAX_RECORD_BYTES) <= 0:
+        print("error: --max-record-bytes must be positive", file=sys.stderr)
+        return 2
+    try:
+        return int(args.func(args))
+    except RecordTooLong as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

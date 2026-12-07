@@ -1,0 +1,480 @@
+"""Readers of a rawseal archive.
+
+Both readers yield events in global ``seq`` order. Receive time ``t`` never decreases
+along ``seq``, so every line of hour ``H`` precedes every line of hour ``H+1``: readers
+merge the files of one hour by ``seq`` and then advance to the next hour.
+
+* ``iter_events``: batch reader for a UTC millisecond window ``[start_ms, end_ms)``.
+* ``TailReader``: incremental reader for live consumers; reads complete lines only,
+  streams sealed ``.jsonl.zst`` files in bounded chunks, and never reads past the
+  durable flush horizon recorded in ``state/flushed.json``.
+"""
+
+from __future__ import annotations
+
+import heapq
+import os
+from collections import deque
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+from typing import Any, BinaryIO
+
+from .fsutil import read_json_dict
+from .paths import (
+    ALL,
+    CLOSED,
+    PART,
+    SEALED,
+    RawFileId,
+    days_present,
+    discover_streams,
+    parse_path,
+    readable_files,
+    validate_stream,
+)
+from .record import (
+    DEFAULT_MAX_RECORD_BYTES,
+    RawEvent,
+    decode,
+    seq_t,
+    split_record_chunk,
+    validate_record_limit,
+)
+from .timeutil import day_str, hour_str, is_valid_day
+from .writer import MARKER_NAME, read_marker
+from .zst import decompressor
+
+_CHUNK = 1 << 20
+_DEFAULT_FILL_BYTES = 4 << 20
+_MAX_DATETIME_MS = 253_402_300_799_999  # 9999-12-31T23:59:59.999Z
+
+
+def iter_lines(
+    path: Path, state: str, *, max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
+) -> Iterator[bytes]:
+    """Yield bounded complete lines from an hour file in any readable state."""
+    validate_record_limit(max_record_bytes)
+    path = Path(path)
+    with open(path, "rb") as fh:
+        if state == SEALED:
+            with decompressor().stream_reader(fh, read_across_frames=True, closefd=False) as reader:
+                yield from _iter_chunks(reader, path, max_record_bytes, require_newline=True)
+        else:
+            yield from _iter_chunks(fh, path, max_record_bytes, require_newline=state == CLOSED)
+
+
+def _iter_chunks(
+    fh: BinaryIO, path: Path, limit: int, *, require_newline: bool,
+) -> Iterator[bytes]:
+    rest = b""
+    while chunk := fh.read(_CHUNK):
+        lines, rest = split_record_chunk(rest, chunk, limit, path)
+        yield from (line for line in lines if line)
+    if rest and require_newline:
+        raise ValueError(f"{path}: file does not end with a newline")
+
+
+def iter_file(
+    fid: RawFileId, path: Path, state: str, *, max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
+) -> Iterator[RawEvent]:
+    """Decode one hour, retrying lifecycle lookup if its selected path vanished before opening."""
+    paths = (
+        (path, state),
+        (path.with_name(f"{fid.hour}.jsonl"), CLOSED),
+        (path.with_name(f"{fid.hour}.jsonl.zst"), SEALED),
+    )
+    last_error: FileNotFoundError | None = None
+    for candidate, state in paths:
+        emitted = False
+        try:
+            for line in iter_lines(candidate, state, max_record_bytes=max_record_bytes):
+                emitted = True
+                yield decode(line, stream=fid.stream, key=fid.key)
+            return
+        except FileNotFoundError as exc:
+            if emitted:
+                raise
+            last_error = exc
+    assert last_error is not None
+    raise last_error
+
+
+def files_by_hour(
+    raw_dir: Path,
+    start_ms: int,
+    end_ms: int | None = None,
+    streams: Iterable[str] | None = None,
+    keys: Iterable[str] | None = None,
+    *,
+    include_all_key: bool = False,
+) -> list[tuple[tuple[str, str], list[tuple[RawFileId, Path, str]]]]:
+    """Return ``[(hour_key, [(fid, path, state), ...]), ...]`` overlapping ``[start_ms, end_ms)``."""
+    raw_dir = Path(raw_dir)
+    if end_ms is not None and end_ms <= start_ms:
+        return []
+    start_ms = max(0, start_ms)
+    if start_ms > _MAX_DATETIME_MS:
+        return []
+    lo = (day_str(start_ms), hour_str(start_ms))
+    if end_ms is None or end_ms - 1 > _MAX_DATETIME_MS:
+        hi: tuple[str, str] | None = None
+    else:
+        last = max(start_ms, end_ms - 1)
+        hi = (day_str(last), hour_str(last))
+    stream_list = (
+        list(dict.fromkeys(validate_stream(s) for s in streams)) if streams is not None else None
+    )
+    days = [
+        d
+        for d in days_present(raw_dir, streams=stream_list)
+        if d >= lo[0] and (hi is None or d <= hi[0])
+    ]
+    groups: dict[tuple[str, str], list[tuple[RawFileId, Path, str]]] = {}
+    for fid, (path, state) in readable_files(
+        raw_dir,
+        days=days,
+        streams=stream_list,
+        keys=keys,
+        include_all_key=include_all_key,
+    ).items():
+        if fid.hour_key >= lo and (hi is None or fid.hour_key <= hi):
+            groups.setdefault(fid.hour_key, []).append((fid, path, state))
+    return [(hk, sorted(groups[hk])) for hk in sorted(groups)]
+
+
+def iter_events(
+    raw_dir: Path,
+    start_ms: int = 0,
+    end_ms: int | None = None,
+    streams: Iterable[str] | None = None,
+    keys: Iterable[str] | None = None,
+    *,
+    include_all_key: bool = False,
+    max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
+) -> Iterator[RawEvent]:
+    """Yield events with ``start_ms <= t < end_ms`` (unbounded if ``end_ms`` is ``None``)."""
+    validate_record_limit(max_record_bytes)
+    for _hk, files in files_by_hour(
+        raw_dir,
+        start_ms,
+        end_ms,
+        streams=streams,
+        keys=keys,
+        include_all_key=include_all_key,
+    ):
+        iters = [
+            iter_file(fid, path, state, max_record_bytes=max_record_bytes) for fid, path, state in files
+        ]
+        for ev in heapq.merge(*iters, key=lambda event: event.seq):
+            if ev.t >= start_ms and (end_ms is None or ev.t < end_ms):
+                yield ev
+
+
+class _TailFile:
+    """Incremental reader for one hour file in ``part``, ``closed``, or ``sealed`` state."""
+
+    def __init__(
+        self, raw_dir: Path, fid: RawFileId, max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
+    ) -> None:
+        self.fid = fid
+        self.max_record_bytes = max_record_bytes
+        self.part = fid.part_path(raw_dir)
+        self.closed = fid.closed_path(raw_dir)
+        self.sealed = fid.sealed_path(raw_dir)
+        self.seal_meta = fid.seal_meta_path(raw_dir)
+        self.fd: int | None = None
+        self._zst_fh: BinaryIO | None = None
+        self._zst_reader: Any = None
+        self.state: str | None = None
+        self.offset = 0
+        self.rest = b""
+        self.events: deque[RawEvent] = deque()
+        self.finished = False
+
+    def _open(self) -> bool:
+        for path, state in ((self.part, PART), (self.closed, CLOSED), (self.sealed, SEALED)):
+            try:
+                if state == SEALED:
+                    fh = open(path, "rb")  # noqa: SIM115
+                    try:
+                        reader = decompressor().stream_reader(fh, read_across_frames=True)
+                    except BaseException:
+                        fh.close()
+                        raise
+                    self._zst_fh = fh
+                    self._zst_reader = reader
+                    self.state = SEALED
+                    return True
+                self.fd = os.open(path, os.O_RDONLY)
+                self.state = state
+                return True
+            except FileNotFoundError:
+                continue
+        return False
+
+    def _take_lines(self, data: bytes) -> None:
+        lines, self.rest = split_record_chunk(self.rest, data, self.max_record_bytes, self.fid)
+        for line in lines:
+            if line:
+                self.events.append(decode(line, stream=self.fid.stream, key=self.fid.key))
+
+    def close(self) -> None:
+        """Close any open file descriptor or zstd streaming reader."""
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+        if self._zst_reader is not None:
+            try:
+                self._zst_reader.close()
+            finally:
+                self._zst_reader = None
+        if self._zst_fh is not None:
+            try:
+                self._zst_fh.close()
+            finally:
+                self._zst_fh = None
+
+    def fill(
+        self, max_bytes: int, horizon: int, file_ends: dict[str, Any] | None,
+    ) -> None:
+        """Read up to ``max_bytes`` (or until at least one complete line is decoded) into ``events``."""
+        if self.finished:
+            return
+        # Recovery can unlink and recreate a part that never contained a durable line.
+        if self.state == PART and self.offset == 0:
+            self.close()
+            self.state = None
+        if self.state is None and not self._open():
+            self.finished = True
+            return
+
+        end = None
+        if file_ends is not None:
+            value = file_ends.get(self.fid.part_path(Path()).as_posix(), 0 if self.state == PART else None)
+            if type(value) is int and value >= 0:
+                end = value
+
+        if self.state == SEALED:
+            budget = max_bytes
+            while self._zst_reader is not None and (budget > 0 or not self.events):
+                step = min(_CHUNK, budget) if budget > 0 else _CHUNK
+                if end is not None:
+                    step = min(step, end - self.offset)
+                    if step <= 0:
+                        # A sealed file may have been published before the writer's
+                        # marker. Only probe EOF once the entire frame is durable.
+                        if read_json_dict(self.seal_meta).get("content_bytes") == self.offset:
+                            if self.rest or self._zst_reader.read(1):
+                                raise ValueError(f"{self.fid}: sealed file disagrees with its metadata")
+                            self.finished = True
+                            self.close()
+                        break
+                chunk = self._zst_reader.read(step)
+                if not chunk:
+                    if self.rest:
+                        self.close()
+                        raise ValueError(f"{self.fid}: sealed file does not end with a newline")
+                    self.finished = True
+                    self.close()
+                    break
+                self.offset += len(chunk)
+                budget -= len(chunk)
+                self._take_lines(chunk)
+            return
+
+        assert self.fd is not None
+        # Check closed-ness BEFORE reading: rename happens only after the final write.
+        is_closed = self.state == CLOSED or not self.part.exists()
+        size = os.fstat(self.fd).st_size
+        limit = size if end is None else min(size, end)
+        budget = max_bytes
+        cursor = self.offset
+        pending = b""
+        while cursor < limit and (budget > 0 or not self.events):
+            step = min(_CHUNK, budget) if budget > 0 else _CHUNK
+            data = os.pread(self.fd, min(limit - cursor, step), cursor)
+            if not data:
+                break
+            cursor += len(data)
+            budget -= len(data)
+            lines, pending = split_record_chunk(pending, data, self.max_record_bytes, self.fid)
+            for line in lines:
+                if line:
+                    # Legacy markers lack byte bounds. Probe the sequence without
+                    # advancing the committed position or buffering the event.
+                    if end is None and seq_t(line)[0] > horizon:
+                        return
+                    self.events.append(decode(line, stream=self.fid.stream, key=self.fid.key))
+                self.offset += len(line) + 1
+        if is_closed and cursor >= size:
+            if pending:
+                self.close()
+                raise ValueError(f"{self.fid}: closed file does not end with a newline")
+            if self.state == CLOSED or self.offset:
+                self.finished = True
+                self.close()
+
+
+class TailReader:
+    """Follows a rawseal archive from ``start_ms`` (inclusive) in exact global ``seq`` order."""
+
+    def __init__(
+        self,
+        raw_dir: Path,
+        state_dir: Path,
+        start_ms: int = 0,
+        streams: Iterable[str] | None = None,
+        keys: Iterable[str] | None = None,
+        *,
+        include_all_key: bool = False,
+        fill_bytes: int = _DEFAULT_FILL_BYTES,
+        max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
+    ) -> None:
+        """Create an incremental tail reader bounded by ``state_dir/flushed.json``."""
+        if fill_bytes <= 0:
+            raise ValueError("fill_bytes must be positive")
+        self.raw_dir = Path(raw_dir)
+        self.marker_path = Path(state_dir) / MARKER_NAME
+        self.start_ms = max(0, int(start_ms))
+        self.streams: list[str] | None = (
+            list(dict.fromkeys(validate_stream(s) for s in streams))
+            if streams is not None
+            else None
+        )
+        if keys is not None:
+            key_set = set(keys)
+            if include_all_key:
+                key_set.add(ALL)
+            self.keys: set[str] | None = key_set
+        else:
+            self.keys = None
+        validate_record_limit(max_record_bytes)
+        self.max_record_bytes = max_record_bytes
+        self.fill_bytes = fill_bytes
+        self.cur_hour = (day_str(self.start_ms), hour_str(self.start_ms))
+        self._files: dict[RawFileId, _TailFile] = {}
+        self._done: set[RawFileId] = set()
+        self.last_seq: int | None = None
+        self.last_t: int | None = None
+        self.horizon: int | None = None
+
+    def __enter__(self) -> TailReader:
+        """Enter context manager."""
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        """Close all open files on context exit."""
+        self.close()
+
+    def _discover(self, horizon_t: int) -> None:
+        stream_list = (
+            self.streams if self.streams is not None else discover_streams(self.raw_dir)
+        )
+        allowed_streams = set(stream_list)
+        min_day = self.cur_hour[0]
+        last_day = max(day_str(max(horizon_t, self.start_ms)), min_day)
+        for stream in stream_list:
+            sdir = self.raw_dir / stream
+            try:
+                key_entries = list(os.scandir(sdir))
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            for key_entry in key_entries:
+                if not key_entry.is_dir():
+                    continue
+                if self.keys is not None and key_entry.name not in self.keys:
+                    continue
+                try:
+                    day_entries = list(os.scandir(key_entry.path))
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                for day_entry in day_entries:
+                    if not day_entry.is_dir():
+                        continue
+                    day_name = day_entry.name
+                    if not is_valid_day(day_name) or not (min_day <= day_name <= last_day):
+                        continue
+                    try:
+                        entries = list(os.scandir(day_entry.path))
+                    except (FileNotFoundError, NotADirectoryError):
+                        continue
+                    for entry in entries:
+                        parsed = parse_path(Path(entry.path), streams=allowed_streams)
+                        if parsed is None or parsed[1] not in (PART, CLOSED, SEALED):
+                            continue
+                        fid = parsed[0]
+                        if fid.hour_key < self.cur_hour or fid in self._files or fid in self._done:
+                            continue
+                        self._files[fid] = _TailFile(self.raw_dir, fid, self.max_record_bytes)
+
+    def poll(self, max_events: int = 100_000) -> list[RawEvent]:
+        """Return up to ``max_events`` newly durable events in global ``seq`` order."""
+        marker = read_marker(self.marker_path)  # read horizon BEFORE scanning files
+        horizon = marker.get("seq")
+        if isinstance(horizon, bool) or not isinstance(horizon, int):
+            return []
+        self.horizon = horizon
+        marker_t = marker.get("t")
+        horizon_t = (
+            marker_t
+            if isinstance(marker_t, int) and not isinstance(marker_t, bool)
+            else self.start_ms
+        )
+        horizon_hour = (day_str(horizon_t), hour_str(horizon_t))
+        file_ends = marker.get("file_ends")
+        if not isinstance(file_ends, dict):
+            file_ends = None
+        self._discover(horizon_t)
+        heap: list[tuple[int, int, RawFileId]] = []
+        for idx, (fid, tf) in enumerate(sorted(self._files.items())):
+            if file_ends is not None and fid.hour_key > horizon_hour:
+                continue
+            if not tf.events:
+                tf.fill(self.fill_bytes, horizon, file_ends if fid.hour_key == horizon_hour else None)
+            if tf.events:
+                heapq.heappush(heap, (tf.events[0].seq, idx, fid))
+        out: list[RawEvent] = []
+        while heap and len(out) < max_events:
+            seq_val, idx, fid = heap[0]
+            if seq_val > self.horizon:
+                break
+            heapq.heappop(heap)
+            tf = self._files[fid]
+            ev = tf.events.popleft()
+            if ev.t >= self.start_ms:
+                out.append(ev)
+            if not tf.events:
+                tf.fill(self.fill_bytes, horizon, file_ends if fid.hour_key == horizon_hour else None)
+            if tf.events:
+                heapq.heappush(heap, (tf.events[0].seq, idx, fid))
+        for fid, tf in list(self._files.items()):
+            if tf.finished and not tf.events:
+                if tf.state is not None:
+                    self._done.add(fid)
+                del self._files[fid]
+        if out:
+            self.last_seq = out[-1].seq
+            self.last_t = out[-1].t
+            hk = (day_str(out[-1].t), hour_str(out[-1].t))
+            if hk > self.cur_hour and not any(f.hour_key < hk for f in self._files):
+                self.cur_hour = hk
+                self._done = {f for f in self._done if f.hour_key >= hk}
+        return out
+
+    def close(self) -> None:
+        """Close all open file handles held by this reader."""
+        for tf in self._files.values():
+            tf.close()
+        self._files.clear()
+
+
+def count_lines_bytes(
+    path: Path, state: str, *, max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
+) -> tuple[int, int]:
+    """Return ``(line_count, uncompressed_bytes)`` for an hour file in ``state``."""
+    lines = 0
+    size = 0
+    for line in iter_lines(path, state, max_record_bytes=max_record_bytes):
+        lines += 1
+        size += len(line) + 1
+    return lines, size

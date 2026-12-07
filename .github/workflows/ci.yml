@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.12"
+            minimum-zstandard: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install minimum supported zstandard
+        if: matrix.minimum-zstandard
+        run: python -m pip install zstandard==0.22.0
+      - name: Install package and dev dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Lint with ruff
+        run: ruff check .
+      - name: Run pytest
+        run: python -m pytest -q
+      - name: Run README quickstart
+        run: |
+          DEMO_DIR="$(mktemp -d)"
+          trap 'rm -rf "$DEMO_DIR"' EXIT
+          python examples/record_feed.py --store "$DEMO_DIR"
+          rawseal seal --store "$DEMO_DIR" --level 3 --window-log 20
+          rawseal manifest --store "$DEMO_DIR" --day 2026-01-15 --required-stream control --strict
+          rawseal verify --store "$DEMO_DIR" --strict
+          rawseal cat --store "$DEMO_DIR" --day 2026-01-15 --stream telemetry --limit 5 >/dev/null
+          rawseal tail --store "$DEMO_DIR" --limit 5 >/dev/null
+          python examples/replay_feed.py --store "$DEMO_DIR"
+
+  packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build and check tools
+        run: python -m pip install build twine
+      - name: Build sdist and wheel
+        run: python -m build
+      - name: Validate distribution metadata
+        run: twine check --strict dist/*
+      - name: Check sdist excludes dev/private paths and passes tests
+        run: |
+          SDIST_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SDIST_DIR"' EXIT
+          tar -xzf dist/*.tar.gz -C "$SDIST_DIR" --strip-components=1
+          python - "$SDIST_DIR" <<'PY'
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          for forbidden in ("reference", "AGENTS.md", "docs/SPEC.md", "docs/briefs", "docs/reports", "docs/reviews"):
+              assert not (root / forbidden).exists(), f"unexpected dev path in sdist: {forbidden}"
+          PY
+          python -m venv "$SDIST_DIR/.venv"
+          "$SDIST_DIR/.venv/bin/python" -m pip install "$SDIST_DIR[dev]"
+          (cd "$SDIST_DIR" && "$SDIST_DIR/.venv/bin/python" -m pytest -q)
+      - name: Smoke-test built wheel
+        run: |
+          WHEEL_VENV="$(mktemp -d)"
+          trap 'rm -rf "$WHEEL_VENV"' EXIT
+          python -m venv "$WHEEL_VENV"
+          "$WHEEL_VENV/bin/python" -m pip install dist/*.whl
+          "$WHEEL_VENV/bin/rawseal" --version
