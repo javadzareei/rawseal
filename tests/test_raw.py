@@ -616,6 +616,22 @@ def test_dynamic_streams_and_optional_allowlist(tmp_path: Path, clock: FakeClock
     assert m_missing["completeness"]["missing_required_hours"] == {"heartbeat": ["00"]}
 
 
+def test_manifest_reports_record_limit_separately(tmp_path: Path, clock: FakeClock) -> None:
+    from rawseal.manifest import _scan, _ScannedFile
+
+    raw = tmp_path / "raw"
+    with RawWriter(raw, tmp_path / "state", clock, seq_block=100) as writer:
+        writer.append("telemetry", "s1", "x" * 256)
+        writer.close_all()
+    fid = RawFileId("2026-01-15", "00", "telemetry", "s1")
+    seal_file(raw, fid, level=3, window_log=20, clock=clock)
+    problems: list[str] = []
+    list(_scan(fid, fid.sealed_path(raw), lambda *_: False, _ScannedFile(), problems, 128))
+    assert len(problems) == 1
+    assert "record exceeds the 128-byte limit" in problems[0]
+    assert "decompression failed" not in problems[0]
+
+
 def test_sealer_crash_repair_and_status(tmp_path: Path, clock: FakeClock) -> None:
     raw, state = tmp_path / "raw", tmp_path / "state"
     with RawWriter(raw, state, clock, seq_block=100) as w:
