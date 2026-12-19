@@ -112,6 +112,9 @@ all_events = list(iter_events(raw_dir, start_ms=0))
 assert [e.seq for e in events] == [e.seq for e in all_events]
 ```
 
+`count_lines_bytes()` includes complete blank lines in open part files, but not an
+unterminated tail. Event readers still skip blank lines.
+
 ## Storage layout and lifecycle
 
 ```text
