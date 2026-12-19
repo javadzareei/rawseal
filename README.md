@@ -154,7 +154,7 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
 
 | Command | Purpose | Key flags |
 |---|---|---|
-| `rawseal seal` | Compress and verify closed `.jsonl` hour files | `--store`, `--raw-dir`, `--level` (default `19`), `--window-log` (default `27`), `--stream`, `--max-files`, `--owner-user`, `--owner-group`, `--max-record-bytes`, `--json` |
+| `rawseal seal` | Compress and verify closed `.jsonl` hour files | `--store`, `--raw-dir`, `--level` (default `19`), `--window-log` (default `27`), `--stream`, `--max-files`, `--owner-user`, `--owner-group`, `--max-record-bytes`, `--adopt-orphans`, `--json` |
 | `rawseal manifest` | Build or list hash-chained daily manifests | `--store`, `--raw-dir`, `--manifest-dir`, `--day YYYY-MM-DD`, `--list`, `--dry-run`, `--provisional`, `--strict`, `--max-record-bytes`, `--stream`, `--required-stream`, `--restart-stream`, `--restart-event`, `--json` |
 | `rawseal verify` | Verify manifest hash chain and re-hash sealed files | `--store`, `--raw-dir`, `--manifest-dir`, `--day`, `--chain-only`, `--strict`, `--allow-empty`, `--min-volume-ratio`, `--baseline-days`, `--expect-low-volume`, `--json` |
 | `rawseal cat` | Stream events in exact global `seq` order as JSONL | `--store`, `--raw-dir`, `--state-dir`, `--day`, `--start`, `--end`, `--stream`, `--key`, `--limit`, `--include-unflushed`, `--max-record-bytes` |
@@ -210,8 +210,8 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
   `max_record_bytes` or the corresponding CLI flag.
 - **Finalized days**: A final manifest requires an elapsed UTC day and a fully sealed inventory.
   It creates a durable fence against new hour files for that day. Use `manifest --provisional`
-  to inspect a day that is still active. The provisional snapshot has its own filename and is
-  outside the final chain. `manifest --strict` refuses incomplete data before publication.
+  to inspect a day that is still active. The provisional snapshot has its own filename, is
+  outside the final chain, and is replaced by each new provisional build. `manifest --strict` refuses incomplete data before publication.
   Manifests and sidecars are created exclusively. If a final manifest is missing its digest,
   rerun the build with the original settings to reverify the snapshot before restoring the digest.
 - **Out of scope for 0.1.x**: off-host replication, SSH transfer gates, disk-pressure pruning, retention policies, and downstream rebuild/feature pipelines (see [ROADMAP.md](https://github.com/javadzareei/rawseal/blob/main/ROADMAP.md)).
@@ -222,6 +222,8 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
 - **`NotReady: N unsealed file(s) for YYYY-MM-DD`**: `build_manifest` requires every hour file of the day to be sealed. Wait for the UTC day to end and seal closed hours before building its final manifest.
 - **`FileExistsError: manifest for YYYY-MM-DD already exists`**: manifests are write-once. Use `--dry-run` to inspect completeness without writing.
 - **`FileExistsError: hour already closed or sealed`**: a writer attempted to append to a `(stream, key, day, hour)` that already has a closed `.jsonl` or sealed `.jsonl.zst` file (for example after `close_all()` within the same UTC hour). Advance to a new hour or write to a fresh store.
+- **`sealed file has no seal.json` or `seal.json present but the sealed file and its closed copy are gone`**: an hour lost one of its files, for example after a manual cleanup or a restore. Restore the missing file from a backup if you have one. Otherwise `rawseal seal --adopt-orphans` writes a new `seal.json` from the sealed file (marked `"adopted": true`), or keeps the orphaned `seal.json` as `HH.seal.json.lost` so the day can be published.
+- **`earlier day ... has archive files but no manifest`**: build the manifests in day order. A final manifest is refused while an earlier day after the previous manifest still has data without one.
 - **Hash mismatch in `rawseal verify`**: a sealed `.jsonl.zst` or `.seal.json` file was modified or corrupted after manifest creation, or a manifest in the chain was edited or truncated. Inspect the reported path and restore from backup.
 - **Sealer reported `sealed content differs from closed file; both kept`**: a crash or external edit left mismatched `.jsonl` and `.jsonl.zst` files for the same hour. Both files are preserved untouched for manual inspection. When only the `.jsonl.zst` is damaged and the closed `.jsonl` still matches `seal.json`, the sealer redoes the sealed copy itself and reports `damaged sealed copy redone from the closed file`.
 
@@ -238,6 +240,8 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
   The sealer sets sticky permissions on stream, key, and day directories and checks the
   requested UID and GID. Verify permissions with the actual service accounts.
 - `rawseal` makes no network connections. Sealed files use a Zstandard window of at most 128 MiB, and every reader refuses a frame that needs more, so a crafted `.jsonl.zst` cannot make a reader reserve more memory than that. High-level readers (`iter_events`, `TailReader`, `seal_file`, `build_manifest`, and CLI commands) do not yet take a smaller `max_window_size` (tracked in [ROADMAP.md](https://github.com/javadzareei/rawseal/blob/main/ROADMAP.md)); use `rawseal.zst.decompressor(max_window_size=...)` directly for that.
+- The manifest chain shows that no earlier manifest was changed or removed, but it cannot show that the newest one was deleted. Keep each day's newest digest (`manifests/{DAY}.json.sha256`) somewhere outside the store, such as a commit or a log on another host, and compare it when you verify.
+- If the state directory is lost, the writer takes its sequence floor from leftover `.part` files and only the newest two days of closed and sealed files. Keep `state/` with the archive, or start a fresh store, so sequence numbers are never reused.
 - See [SECURITY.md](https://github.com/javadzareei/rawseal/blob/main/SECURITY.md) for reporting vulnerabilities.
 
 ## Documentation

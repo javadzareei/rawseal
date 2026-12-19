@@ -1,0 +1,175 @@
+"""Seal identity, orphaned lifecycle files, provisional rebuilds and cross-day completeness."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+import rawseal.sealer as sealer_module
+from rawseal import ALL, FakeClock, RawWriter, build_manifest, control_payload, seal_pending
+from rawseal.cli import main
+from rawseal.manifest import NotReady
+from rawseal.paths import RawFileId
+from rawseal.sealer import SealError, seal_file
+from rawseal.timeutil import DAY_MS, HOUR_MS, day_start_ms
+
+DAY1, DAY2, DAY3 = "2026-01-15", "2026-01-16", "2026-01-17"
+
+
+def record(root: Path, day: str, *, restart: bool = False, count: int = 2) -> None:
+    clock = FakeClock(day_start_ms(day) + 60_000)
+    with RawWriter(root / "raw", root / "state", clock, seq_block=10) as writer:
+        if restart:
+            writer.append("control", ALL, control_payload("writer_start"))
+        for n in range(count):
+            writer.append("telemetry", "sensor", {"n": n})
+            clock.advance(1_000)
+        writer.close_all()
+    assert not seal_pending(root / "raw", level=3, window_log=20).errors
+
+
+def after(day: str) -> FakeClock:
+    return FakeClock(day_start_ms(day) + DAY_MS + HOUR_MS)
+
+
+def closed_hour(root: Path) -> RawFileId:
+    clock = FakeClock(day_start_ms(DAY1))
+    with RawWriter(root / "raw", root / "state", clock) as writer:
+        writer.append("telemetry", "sensor", {"n": 1})
+        writer.close_all()
+    return RawFileId(DAY1, "00", "telemetry", "sensor")
+
+
+def test_seal_meta_describes_the_file_that_was_renamed(tmp_path: Path) -> None:
+    fid = closed_hour(tmp_path)
+    raw = tmp_path / "raw"
+    meta = seal_file(raw, fid, level=3, window_log=20)
+    data = fid.sealed_path(raw).read_bytes()
+    assert meta["zst_sha256"] == hashlib.sha256(data).hexdigest()
+    assert meta["zst_bytes"] == len(data)
+
+
+def test_swap_after_rename_is_refused_and_closed_copy_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fid = closed_hour(tmp_path)
+    raw = tmp_path / "raw"
+    real_replace = os.replace
+
+    def replace_then_swap(src, dst):
+        real_replace(src, dst)
+        if str(dst).endswith(".jsonl.zst"):
+            other = Path(str(dst) + ".other")
+            other.write_bytes(b"not the verified archive")
+            real_replace(other, dst)
+
+    monkeypatch.setattr(sealer_module.os, "replace", replace_then_swap)
+    with pytest.raises(SealError, match="changed"):
+        seal_file(raw, fid, level=3, window_log=20)
+    assert fid.closed_path(raw).exists()
+    assert not fid.seal_meta_path(raw).exists()
+
+
+def test_sealed_file_without_seal_json_can_be_adopted(tmp_path: Path) -> None:
+    record(tmp_path, DAY1)
+    raw = tmp_path / "raw"
+    fid = RawFileId(DAY1, "00", "telemetry", "sensor")
+    original = json.loads(fid.seal_meta_path(raw).read_text())
+    fid.seal_meta_path(raw).unlink()
+
+    report = seal_pending(raw)
+    assert report.errors and "--adopt-orphans" in report.errors[0]
+
+    assert main(["seal", "--store", str(tmp_path), "--adopt-orphans"]) == 0
+    adopted = json.loads(fid.seal_meta_path(raw).read_text())
+    assert adopted["adopted"] is True
+    for name in ("lines", "content_sha256", "zst_sha256", "first_seq", "last_seq", "first_t", "last_t"):
+        assert adopted[name] == original[name]
+    assert not seal_pending(raw).errors
+    manifest = build_manifest(raw, tmp_path / "manifests", DAY1, after(DAY1), write=False)
+    assert manifest["completeness"]["complete"]
+
+
+def test_seal_json_of_a_lost_file_is_set_aside(tmp_path: Path) -> None:
+    record(tmp_path, DAY1)
+    raw = tmp_path / "raw"
+    fid = RawFileId(DAY1, "00", "telemetry", "sensor")
+    fid.sealed_path(raw).unlink()
+
+    report = seal_pending(raw)
+    assert report.errors and "backup" in report.errors[0]
+    problems = build_manifest(raw, tmp_path / "m", DAY1, after(DAY1), write=False)["completeness"]["problems"]
+    assert any("do not match up" in p for p in problems)
+
+    report = seal_pending(raw, adopt_orphans=True)
+    assert not report.errors
+    assert report.repaired and ".lost" in report.repaired[0]
+    lost = fid.seal_meta_path(raw).with_name(fid.seal_meta_path(raw).name + ".lost")
+    assert lost.exists() and not fid.seal_meta_path(raw).exists()
+    problems = build_manifest(raw, tmp_path / "m", DAY1, after(DAY1), write=False)["completeness"]["problems"]
+    assert not any("do not match up" in p for p in problems)
+
+
+def test_provisional_manifest_can_be_rebuilt_on_a_live_day(tmp_path: Path) -> None:
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1, count=1)
+    live = FakeClock(day_start_ms(DAY1) + 3 * HOUR_MS)
+    first = build_manifest(raw, manifests, DAY1, live, provisional=True)
+    with RawWriter(raw, tmp_path / "state", FakeClock(day_start_ms(DAY1) + HOUR_MS + 5)) as writer:
+        writer.append("telemetry", "sensor", {"n": 9})
+        writer.close_all()
+    assert not seal_pending(raw).errors
+
+    second = build_manifest(raw, manifests, DAY1, live, provisional=True)
+    assert second["totals"]["lines"] == first["totals"]["lines"] + 1
+    path = manifests / f"{DAY1}.provisional.json"
+    data = path.read_bytes()
+    digest = path.with_name(path.name + ".sha256").read_text().split()[0]
+    assert digest == hashlib.sha256(data).hexdigest()
+    assert json.loads(data)["totals"]["lines"] == second["totals"]["lines"]
+    assert not (manifests / f"{DAY1}.json").exists()
+
+
+def test_continuity_uses_the_newest_earlier_manifest(tmp_path: Path) -> None:
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1)
+    build_manifest(raw, manifests, DAY1, after(DAY1))
+    # Nothing was recorded on DAY2. The new writer on DAY3 skips the rest of its seq block
+    # but writes no restart event, so the jump is a real gap.
+    record(tmp_path, DAY3)
+    manifest = build_manifest(raw, manifests, DAY3, after(DAY3), write=False)
+    assert manifest["prev"]["day"] == DAY1
+    assert manifest["completeness"]["missing_seq"]
+    assert not manifest["completeness"]["complete"]
+
+
+def test_downtime_is_reported_across_days(tmp_path: Path) -> None:
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1)
+    day1 = build_manifest(raw, manifests, DAY1, after(DAY1))
+    record(tmp_path, DAY3, restart=True)
+    comp = build_manifest(raw, manifests, DAY3, after(DAY3), write=False)["completeness"]
+    assert comp["restart_skips"] and not comp["missing_seq"]
+    assert comp["complete"]
+    [gap] = comp["downtime"]
+    assert gap["from_t"] == day1["totals"]["last_t"]
+    assert gap["to_t"] == day_start_ms(DAY3) + 60_000
+    assert comp["downtime_ms"] == gap["ms"] > DAY_MS
+
+
+def test_day_with_data_but_no_manifest_blocks_a_later_publish(tmp_path: Path) -> None:
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1)
+    build_manifest(raw, manifests, DAY1, after(DAY1))
+    record(tmp_path, DAY2, restart=True)
+    record(tmp_path, DAY3, restart=True)
+    dry = build_manifest(raw, manifests, DAY3, after(DAY3), write=False)
+    assert any(DAY2 in p and "no manifest" in p for p in dry["completeness"]["problems"])
+    with pytest.raises(NotReady, match=DAY2):
+        build_manifest(raw, manifests, DAY3, after(DAY3))
+    build_manifest(raw, manifests, DAY2, after(DAY2))
+    assert build_manifest(raw, manifests, DAY3, after(DAY3))["completeness"]["complete"]

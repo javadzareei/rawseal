@@ -100,6 +100,7 @@ def _cmd_seal(args: argparse.Namespace) -> int:
             max_files=args.max_files,
             streams=args.stream,
             max_record_bytes=args.max_record_bytes,
+            adopt_orphans=args.adopt_orphans,
         )
     except InstanceLocked as exc:
         if args.json:
@@ -448,6 +449,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_seal.add_argument("--owner-user", help="POSIX user to hand sealed files over to")
     p_seal.add_argument(
         "--owner-group", help="POSIX group for ownership handoff (requires --owner-user)"
+    )
+    p_seal.add_argument(
+        "--adopt-orphans",
+        action="store_true",
+        help="Rebuild seal.json for sealed files that lost it, and set aside seal.json of lost files",
     )
     p_seal.add_argument("--json", action="store_true", help="Output report as JSON")
     p_seal.set_defaults(func=_cmd_seal)

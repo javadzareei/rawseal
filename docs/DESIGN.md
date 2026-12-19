@@ -41,7 +41,7 @@ Data and directory syncs go through `full_fsync()`, which uses `F_FULLFSYNC` whe
 On startup, `recover_parts()` scans leftover `.jsonl.part` files:
 
 1. Any trailing incomplete line (bytes after the final `\n`) is truncated and `fsync`'d using backward chunk scanning (handling lines of arbitrary length and skipping trailing blank lines). The file is opened with `O_NOFOLLOW`, made writable through that handle, and truncated with `ftruncate` on a second handle checked to be the same inode. Before a `.part` file is renamed, linked, or removed in step 3, its name is checked to still point at that inode.
-2. High-water `max_seq` and `max_t` are recovered from repaired `.part` files and the most recent closed/sealed days.
+2. High-water `max_seq` and `max_t` are recovered from repaired `.part` files and the newest two days of closed/sealed files (see "Failure and publication boundaries" for what this means when the state directory is lost).
 3. Each `.part` file is resolved deterministically:
    - `deleted-empty`: empty after truncation -> unlinked.
    - `reopened`: belongs to the current (or future) hour and no closed/sealed file exists -> reopened in `_files` so it will still close automatically when the hour ends, even if no new events arrive for that stream.
@@ -94,11 +94,12 @@ If a crash occurs at any step, the next `seal_pending()` call repairs it:
 `build_manifest()` validates `day` strictly as a calendar `YYYY-MM-DD`, refuses to persist a manifest with a `streams` filter (`write=True` requires full-store scope; use `write=False` / `--dry-run` for filtered inspection), refuses to overwrite an existing day (`FileExistsError`), refuses to backfill an earlier UTC day after a later day's manifest already exists (`ValueError`), and refuses to run (`NotReady`) while any `.part`, `.jsonl`, or `.tmp` file exists for the target UTC day. It then:
 
 1. Verifies every `.jsonl.zst` matches its `.seal.json` compressed digest and byte size.
-2. Links `prev` to the latest earlier manifest's `day` and SHA-256 digest (and carries `prev_seq`/`prev_t` across consecutive calendar days).
+2. Links `prev` to the latest earlier manifest's `day` and SHA-256 digest, and continues the `seq` and `t` checks from that manifest's last values, even when days without data lie in between. An earlier day after that manifest that has archive files but no manifest is listed as a problem, and a final manifest is refused while one exists, because a later manifest would leave it outside the chain for good.
 3. Performs a single hourly merged streaming pass over all sealed files to verify:
    - every non-empty line parses as a valid JSON object with integer `seq` and `t`,
    - actual decompressed `lines`, `content_bytes`, `content_sha256`, `first_seq`, `last_seq`, `first_t`, and `last_t` match `.seal.json` (recording verified values in manifest entries and flagging mismatches as problems),
    - zero duplicate `seq`, zero out-of-order `seq`, zero unexpected `missing_seq` gaps (allowing gaps only at configured restart events),
+   - recorder downtime: for each restart event, `downtime` records the time from the last event before it (on this day or in the previous manifest) to the restart itself, and `downtime_ms` adds them up. Downtime does not make a day incomplete, because nothing was lost from what was recorded, but it shows when nothing was being recorded,
    - zero backward `t` jumps and all timestamps inside the UTC day,
    - presence of any caller-configured `required_streams` in every active hour (an empty day with non-empty `required_streams` is marked `complete=False`; an empty day without `required_streams` produces a valid 0-file manifest),
    - per-stream volume metrics (`events_per_s_avg`, `peak_hour`, `p99`, `max`, compression ratio).
@@ -118,8 +119,21 @@ Final manifest publication requires the UTC day to have ended. A final manifest 
 publication against new hour files, rechecks inventory, and places a durable day fence before
 creating the manifest and digest exclusively. If publication stops between those files, rebuilding
 with the original settings revalidates the snapshot before creating the missing digest.
-A provisional manifest has a separate filename and does not fence the day. Verification
-reports checksum integrity and inventory completeness separately.
+A provisional manifest has a separate filename and does not fence the day. Each provisional
+build replaces the earlier snapshot and its digest, so it can be rebuilt as the day grows.
+Verification reports checksum integrity and inventory completeness separately.
+
+The chain proves that no manifest before the newest one was changed or removed. It cannot show
+that the newest manifest itself was removed, because the remaining chain is still valid. To detect
+that, keep the newest digest (`manifests/{DAY}.json.sha256`) somewhere outside the store each day,
+for example in a commit, a log on another host or a timestamping service, and compare it with
+`rawseal manifest --list` and `rawseal verify`.
+
+The writer's sequence floor comes from `state/seq_hwm`, `state/flushed.json` and the archive files.
+Of the archive files, only leftover `.part` files and the newest two days of closed and sealed
+files are read. If the state directory is lost and the newest archive data is older than that, the
+floor can be lower than numbers already used; keep the state directory with the archive, or start
+a fresh store.
 
 Archive readers, writers, sealers, and manifest scans use a configurable byte limit per JSON
 record. Batch readers re-resolve an hour whose path disappears before the first record is
