@@ -501,6 +501,9 @@ def _publish_manifest(
 ) -> dict[str, Any]:
     # Serialize the manifest chain and exclude new hour files for the day being published.
     with single_instance(manifest_dir / ".manifest.lock"):
+        # Leftovers from a publish that crashed before its rename; the lock rules out a live writer.
+        for stale in manifest_dir.glob("*.json*.tmp"):
+            stale.unlink(missing_ok=True)
         if provisional:
             if path.exists():
                 if verify_entries(raw_dir.parent, manifest["files"], raw_dir=raw_dir):

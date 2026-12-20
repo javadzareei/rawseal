@@ -342,3 +342,14 @@ def test_recovery_validates_content_before_restoring_sidecar(tmp_path: Path) -> 
     with pytest.raises(NotReady, match="differs|verified"):
         build_manifest(raw, manifests, DAY, clock)
     assert not sidecar.exists()
+
+
+def test_publishing_removes_temp_files_left_by_a_crashed_write(tmp_path: Path) -> None:
+    record_day(tmp_path)
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    manifests.mkdir()
+    stale = manifests / f"{DAY}.json.k3j9x2.tmp"
+    stale.write_bytes(b"partial")
+    build_manifest(raw, manifests, DAY, FakeClock(START + DAY_MS))
+    assert not stale.exists()
+    assert verify_chain(manifests) == []
