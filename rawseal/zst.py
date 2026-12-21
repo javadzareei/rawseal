@@ -36,6 +36,10 @@ def seal_compressor(
     window_log: int = DEFAULT_WINDOW_LOG,
 ) -> zstd.ZstdCompressor:
     """Create a zstd compressor configured with LDM, checksums, and content size."""
+    min_level = getattr(zstd, "MIN_COMPRESSION_LEVEL", -131072)
+    max_level = getattr(zstd, "MAX_COMPRESSION_LEVEL", 22)
+    if not (min_level <= level <= max_level):
+        raise ValueError(f"zstd level {level} out of range [{min_level}, {max_level}]")
     params = zstd.ZstdCompressionParameters.from_level(
         level,
         window_log=check_window_log(window_log),
