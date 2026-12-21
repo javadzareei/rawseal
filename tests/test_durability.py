@@ -96,7 +96,12 @@ def test_event_io_failure_is_terminal(
             writer.append("telemetry", "sensor", {"sample": 2}, t=START + HOUR_MS)
         with pytest.raises(ValueError, match="failed"):
             writer.flush()
-        assert not (state / "flushed.json").exists()
+        if failure == "dir_sync":
+            # The line was written and synced before the hour file was closed, so the
+            # marker already covers it; only the rename of the closed hour failed.
+            assert json.loads((state / "flushed.json").read_text(encoding="utf-8"))["seq"] == 1
+        else:
+            assert not (state / "flushed.json").exists()
     finally:
         with pytest.raises(ValueError, match="not written"):
             writer.close()

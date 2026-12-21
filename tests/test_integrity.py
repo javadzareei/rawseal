@@ -17,7 +17,7 @@ from rawseal import FakeClock, RawWriter, iter_events, seal_pending
 from rawseal.cli import main
 from rawseal.fsutil import full_fsync
 from rawseal.paths import file_id
-from rawseal.sealer import seal_file
+from rawseal.sealer import SEALER_LOCK_NAME, seal_file
 from rawseal.timeutil import HOUR_MS, day_start_ms
 from rawseal.writer import MARKER_NAME, check_marker, recover_parts, write_marker
 from rawseal.zst import MAX_WINDOW_LOG, decompressor, seal_compressor
@@ -228,6 +228,15 @@ def test_unreadable_seal_json_is_repaired_once(tmp_path: Path) -> None:
     assert json.loads(meta_path.read_text())["lines"] == 2
     again = seal_pending(raw, level=3, window_log=20)
     assert (again.sealed, again.repaired, again.errors) == ([], [], [])
+
+
+@pytest.mark.parametrize("level", [-131073, 99])
+def test_seal_pending_rejects_invalid_level_before_locking(tmp_path: Path, level: int) -> None:
+    """Invalid settings must raise once, not become per-file errors in the report."""
+    raw, _state = _closed_hour(tmp_path)
+    with pytest.raises(ValueError, match="level must be an integer"):
+        seal_pending(raw, level=level)
+    assert not (raw / SEALER_LOCK_NAME).exists()
 
 
 def test_window_log_is_limited(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

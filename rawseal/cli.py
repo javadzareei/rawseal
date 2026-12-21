@@ -39,7 +39,25 @@ from .record import DEFAULT_MAX_RECORD_BYTES, DamagedRecord, RecordTooLong, enco
 from .sealer import Ownership, seal_pending
 from .timeutil import day_start_ms, next_day, parse_time_ms, validate_day
 from .writer import MARKER_NAME, check_marker
-from .zst import DEFAULT_LEVEL, DEFAULT_WINDOW_LOG, MAX_WINDOW_LOG, MIN_WINDOW_LOG, check_window_log
+from .zst import (
+    DEFAULT_LEVEL,
+    DEFAULT_WINDOW_LOG,
+    MAX_LEVEL,
+    MAX_WINDOW_LOG,
+    MIN_LEVEL,
+    MIN_WINDOW_LOG,
+    check_level,
+    check_window_log,
+)
+
+
+def _level_arg(text: str) -> int:
+    try:
+        return check_level(int(text))
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"must be an integer from {MIN_LEVEL} to {MAX_LEVEL}"
+        ) from None
 
 
 def _window_log_arg(text: str) -> int:
@@ -100,6 +118,7 @@ def _cmd_seal(args: argparse.Namespace) -> int:
             max_files=args.max_files,
             streams=args.stream,
             max_record_bytes=args.max_record_bytes,
+            adopt_orphans=args.adopt_orphans,
         )
     except InstanceLocked as exc:
         if args.json:
@@ -435,7 +454,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_seal.add_argument("--store", default=".", help="Archive store root directory (default: .)")
     p_seal.add_argument("--raw-dir", help="Override raw directory (default: <store>/raw)")
     p_seal.add_argument(
-        "--level", type=int, default=DEFAULT_LEVEL, help=f"zstd level (default: {DEFAULT_LEVEL})"
+        "--level",
+        type=_level_arg,
+        default=DEFAULT_LEVEL,
+        help=f"zstd level from {MIN_LEVEL} to {MAX_LEVEL} (default: {DEFAULT_LEVEL})",
     )
     p_seal.add_argument(
         "--window-log",
@@ -448,6 +470,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_seal.add_argument("--owner-user", help="POSIX user to hand sealed files over to")
     p_seal.add_argument(
         "--owner-group", help="POSIX group for ownership handoff (requires --owner-user)"
+    )
+    p_seal.add_argument(
+        "--adopt-orphans",
+        action="store_true",
+        help="Rebuild seal.json for sealed files that lost it, and set aside seal.json of lost files",
     )
     p_seal.add_argument("--json", action="store_true", help="Output report as JSON")
     p_seal.set_defaults(func=_cmd_seal)

@@ -37,12 +37,14 @@ from .paths import (
     TMP,
     RawFileId,
     day_lock_path,
+    days_present,
     finalized_day_path,
     list_files,
+    read_crash_gaps,
     validate_stream,
 )
 from .record import DEFAULT_MAX_RECORD_BYTES, parse_record_line, split_record_chunk, validate_record_limit
-from .timeutil import DAY_MS, Clock, day_start_ms, is_valid_day, prev_day, validate_day
+from .timeutil import DAY_MS, Clock, day_start_ms, is_valid_day, validate_day
 from .zst import decompressor
 
 MANIFEST_VERSION = 1
@@ -179,6 +181,28 @@ def _scan(
         scanned.content_sha256 = digest.hexdigest()
 
 
+def _split_gap(
+    first: int,
+    last: int,
+    crash_ranges: list[list[int]],
+    crash_skips: list[list[int]],
+    missing: list[list[int]],
+) -> None:
+    """Split ``[first, last]``: parts inside recorded crash ranges go to ``crash_skips``."""
+    pos = first
+    for lo, hi in crash_ranges:
+        if hi < pos or lo > last:
+            continue
+        if lo > pos:
+            missing.append([pos, lo - 1])
+        crash_skips.append([max(pos, lo), min(hi, last)])
+        pos = min(hi, last) + 1
+        if pos > last:
+            return
+    if pos <= last:
+        missing.append([pos, last])
+
+
 def build_manifest(
     raw_dir: Path,
     manifest_dir: Path,
@@ -209,10 +233,10 @@ def build_manifest(
     target = (
         manifest_dir / f"{day}.provisional.json" if provisional else manifest_path(manifest_dir, day)
     )
-    if write:
+    if write and not provisional:
         if target.exists() and _digest_path(target).exists():
             raise FileExistsError(f"manifest for {day} already exists; manifests never change")
-        if not provisional and not target.exists():
+        if not target.exists():
             _reject_later_manifest(manifest_dir, day)
     day_over = clock.now_ms() >= day_start_ms(day) + DAY_MS
     if not day_over and not provisional:
@@ -284,7 +308,9 @@ def build_manifest(
         if pman is not None:
             if not isinstance(pman, dict):
                 problems.append(f"{prev[0]}: previous manifest JSON must be an object")
-            elif prev[0] == prev_day(day):
+            else:
+                # Continue from the newest earlier manifest, even when days lie between
+                # them (a day with no data has no manifest).
                 totals = pman.get("totals")
                 if isinstance(totals, dict):
                     ps = totals.get("last_seq")
@@ -294,6 +320,18 @@ def build_manifest(
                     if isinstance(pt, int) and not isinstance(pt, bool):
                         prev_t = pt
 
+    # Days between the previous manifest and this one that hold archive files but have no
+    # manifest of their own. Publishing this day would leave them outside the chain for good.
+    unmanifested = [
+        other
+        for other in days_present(raw_dir, streams=stream_list)
+        if other < day
+        and (prev is None or other > prev[0])
+        and list_files(raw_dir, days=[other], streams=stream_list)
+    ]
+    for other in unmanifested:
+        problems.append(f"{other}: archive files but no manifest; build that day first")
+
     # Single merged pass across each UTC hour, verifying JSON and content hashes/bounds.
     scanned_of = {fid: _ScannedFile() for fid in usable}
     per_stream_sec: dict[str, array] = {}
@@ -302,7 +340,10 @@ def build_manifest(
     t_backwards = 0
     missing: list[list[int]] = []
     restart_skips: list[list[int]] = []
+    crash_skips: list[list[int]] = []
+    crash_ranges = read_crash_gaps(raw_dir)
     restarts: list[int] = []
+    downtime: list[dict[str, int]] = []
     first_seq: int | None = None
     last_seq: int | None = None
     first_t: int | None = None
@@ -328,13 +369,20 @@ def build_manifest(
                 problems.append(f"{fid.rel_sealed()}: seq {seq_val} has t outside {day}")
             if restart_flag:
                 restarts.append(seq_val)
+                if prev_t is not None and t_val > prev_t:
+                    # Time between the last event before a writer start and the start itself:
+                    # the recorder was not running then, so nothing was captured.
+                    downtime.append({"from_t": prev_t, "to_t": t_val, "ms": t_val - prev_t})
             if prev_seq is not None:
                 if seq_val == prev_seq:
                     duplicates += 1
                 elif seq_val < prev_seq:
                     out_of_order += 1
                 elif seq_val > prev_seq + 1:
-                    (restart_skips if restart_flag else missing).append([prev_seq + 1, seq_val - 1])
+                    if restart_flag:
+                        restart_skips.append([prev_seq + 1, seq_val - 1])
+                    else:
+                        _split_gap(prev_seq + 1, seq_val - 1, crash_ranges, crash_skips, missing)
             if prev_t is not None and t_val < prev_t:
                 t_backwards += 1
             if first_seq is None:
@@ -465,7 +513,10 @@ def build_manifest(
             "out_of_order": out_of_order,
             "missing_seq": missing,
             "restart_skips": restart_skips,
+            "crash_skips": crash_skips,
             "restarts": restarts,
+            "downtime": downtime,
+            "downtime_ms": sum(item["ms"] for item in downtime),
             "t_backwards": t_backwards,
             "missing_required_hours": missing_required_hours,
             "problems": problems,
@@ -474,6 +525,11 @@ def build_manifest(
         "prev": prev_info,
     }
 
+    if write and not provisional and unmanifested and prev is not None:
+        raise NotReady(
+            f"cannot publish {day}: earlier day {unmanifested[0]} has archive files but no manifest; "
+            "build the earlier days first"
+        )
     if strict and not complete:
         raise NotReady(f"manifest for {day} is incomplete; use dry-run without strict to inspect")
     if write:
@@ -502,13 +558,12 @@ def _publish_manifest(
     # Serialize the manifest chain and exclude new hour files for the day being published.
     with single_instance(manifest_dir / ".manifest.lock"):
         if provisional:
-            if path.exists():
-                if verify_entries(raw_dir.parent, manifest["files"], raw_dir=raw_dir):
-                    raise NotReady(f"cannot recover provisional sidecar for {day}: archive files differ")
-                saved, data = _read_recoverable_manifest(path, day, manifest)
-                _write_digest(path, data)
-                return saved
-            _write_manifest(path, manifest)
+            # A provisional manifest is a snapshot of a day that may still be growing, so a
+            # new build replaces the previous snapshot and its digest.
+            data = json.dumps(manifest, ensure_ascii=False, indent=1).encode("utf-8") + b"\n"
+            atomic_write_bytes(path, data, mode=0o444)
+            digest = hashlib.sha256(data).hexdigest()
+            atomic_write_bytes(_digest_path(path), f"{digest}  {path.name}\n".encode("ascii"), mode=0o444)
             return manifest
 
         with single_instance(day_lock_path(raw_dir, day)):
@@ -547,7 +602,14 @@ def _read_recoverable_manifest(
         raise NotReady(f"cannot recover sidecar for invalid manifest {day}")
     snapshot = {"provisional": False, **saved}
     snapshot.pop("created_at", None)
-    if snapshot != {key: value for key, value in rebuilt.items() if key != "created_at"}:
+    expected = {key: value for key, value in rebuilt.items() if key != "created_at"}
+    saved_comp = saved.get("completeness")
+    if isinstance(saved_comp, dict) and "downtime" not in saved_comp:
+        # Written by a version that did not report downtime yet.
+        expected["completeness"] = {
+            k: v for k, v in expected["completeness"].items() if k not in ("downtime", "downtime_ms")
+        }
+    if snapshot != expected:
         raise NotReady(f"cannot recover sidecar for {day}: rebuilt manifest differs")
     return saved, data
 

@@ -22,7 +22,7 @@ import os
 import stat
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
@@ -42,12 +42,14 @@ from .paths import (
     PART,
     SEAL_META,
     RawFileId,
+    crash_gaps_path,
     day_lock_path,
     file_id,
     finalized_day_path,
     hour_key,
     list_files,
     raw_writer_lock_path,
+    read_crash_gaps,
     validate_key,
     validate_stream,
 )
@@ -85,6 +87,7 @@ class RecoveredFile:
     bytes_after: int
     action: str  # closed | reopened | deleted-empty | orphaned
     lines_cut: int = 0
+    above_horizon: int = 0  # whole lines past the flush horizon cut in "trim" mode
 
 
 @dataclass
@@ -96,6 +99,8 @@ class RecoveryReport:
     files: list[RecoveredFile] = field(default_factory=list)
     reopened: list[RawFileId] = field(default_factory=list)
     marker_error: str | None = None
+    trimmed_records: int = 0
+    crash_gap: list[int] | None = None  # [first, last] seq kept past the horizon in "keep" mode
 
 
 def _same_inode(path: Path, st: os.stat_result) -> bool:
@@ -170,8 +175,9 @@ def _last_line(
     return line or None
 
 
-def _truncate_partial_line(path: Path, chunk_size: int = _SCAN_CHUNK) -> tuple[int, int]:
-    """Truncate bytes after the last newline; return ``(size_before, size_after)``.
+@contextlib.contextmanager
+def _open_for_repair(path: Path) -> Iterator[tuple[int, int]]:
+    """Yield ``(fd, size)`` for truncating ``path`` in place.
 
     The file is opened without following symlinks, made owner-writable through the open
     handle, and truncated through a handle that is checked to be the same file.
@@ -187,9 +193,61 @@ def _truncate_partial_line(path: Path, chunk_size: int = _SCAN_CHUNK) -> tuple[i
     try:
         if (wst.st_dev, wst.st_ino) != (st.st_dev, st.st_ino):
             raise OSError(errno.ESTALE, f"file changed while it was being repaired: {path}")
-        return _truncate_partial_fd(wfd, wst.st_size, chunk_size)
+        yield wfd, wst.st_size
     finally:
         os.close(wfd)
+
+
+def _truncate_partial_line(path: Path, chunk_size: int = _SCAN_CHUNK) -> tuple[int, int]:
+    """Truncate bytes after the last newline; return ``(size_before, size_after)``."""
+    with _open_for_repair(path) as (wfd, size):
+        return _truncate_partial_fd(wfd, size, chunk_size)
+
+
+def _trim_above_horizon(
+    path: Path,
+    horizon: int,
+    chunk_size: int = _SCAN_CHUNK,
+    max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
+) -> tuple[int, int]:
+    """Cut whole trailing lines whose ``seq`` is above ``horizon``; return ``(size_after, cut)``.
+
+    ``path`` must already end with a newline (``_truncate_partial_line`` ran first). Lines
+    in one hour file are in ``seq`` order, so only the tail past the horizon is read.
+    """
+    with _open_for_repair(path) as (fd, size):
+        end = size
+        cut = 0
+        # ``buf`` holds the bytes ``[buf_start, ...)`` read so far. Each byte is read once:
+        # a new chunk is only fetched when the line being scanned starts before ``buf``,
+        # and then only that unfinished line is kept from the old buffer.
+        buf = b""
+        buf_start = size
+        while end > 0:
+            nl = end - 1  # this line's newline
+            while True:
+                held = max(nl - buf_start, 0)  # bytes of this line already in ``buf``
+                idx = buf.rfind(b"\n", 0, held)
+                if idx >= 0:
+                    start = buf_start + idx + 1
+                    break
+                if buf_start == 0:
+                    start = 0
+                    break
+                check_record_size(held, max_record_bytes, path)
+                read_start = max(0, buf_start - chunk_size)
+                buf = os.pread(fd, buf_start - read_start, read_start) + buf[:held]
+                buf_start = read_start
+            check_record_size(nl - start, max_record_bytes, path)
+            line = buf[start - buf_start : nl - buf_start]
+            if line and seq_t(line)[0] <= horizon:
+                break
+            cut += int(bool(line))
+            end = start
+        if end != size:
+            os.ftruncate(fd, end)
+            full_fsync(fd)
+        return end, cut
 
 
 def _truncate_partial_fd(fd: int, size: int, chunk_size: int = _SCAN_CHUNK) -> tuple[int, int]:
@@ -247,8 +305,19 @@ def recover_parts(
     streams: Iterable[str] | None = None,
     *,
     max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
+    horizon_seq: int | None = None,
+    before_close: Callable[[RecoveryReport], None] | None = None,
 ) -> RecoveryReport:
-    """Repair leftover ``.jsonl.part`` files and recover high-water ``seq`` and ``t``."""
+    """Repair leftover ``.jsonl.part`` files and recover high-water ``seq`` and ``t``.
+
+    With ``horizon_seq`` (the ``seq`` in a usable ``state/flushed.json``), whole lines with
+    a larger ``seq`` are also cut from open ``.part`` files: they reached the disk but no
+    flush ever confirmed them, and a crash in the middle of a flush can leave some of them
+    without the lines of other keys that came before them.
+
+    ``before_close`` is called with the report once every file is repaired and ``max_seq``
+    is known, before any recovered hour file is closed and so becomes eligible for sealing.
+    """
     raw_dir = Path(raw_dir)
     report = RecoveryReport()
     parts = list_files(raw_dir, streams=streams, states=(PART,))
@@ -256,8 +325,15 @@ def recover_parts(
     for fid, path, _state in parts:
         closed = fid.closed_path(raw_dir)
         sealed = fid.sealed_path(raw_dir)
+        cut = lines_cut = 0
         if not closed.exists() and not sealed.exists():
             before, after = _truncate_partial_line(path)
+            lines_cut = int(before != after)
+            if horizon_seq is not None:
+                after, cut = _trim_above_horizon(
+                    path, horizon_seq, max_record_bytes=max_record_bytes
+                )
+                report.trimmed_records += cut
             fsync_dir(path.parent)
             st = os.lstat(path)
         else:
@@ -273,7 +349,7 @@ def recover_parts(
             report.max_seq = max(report.max_seq, seq_val)
             report.max_t = max(report.max_t, t_val)
         report.files.append(
-            RecoveredFile(str(path), before, after, "pending", int(before != after))
+            RecoveredFile(str(path), before, after, "pending", lines_cut, cut)
         )
     days = sorted(
         {fid.day for fid, _p, _s in list_files(raw_dir, streams=streams, states=(CLOSED, SEAL_META))}
@@ -291,6 +367,8 @@ def recover_parts(
             meta = read_json_dict(path)
             report.max_seq = max(report.max_seq, _opt_int(meta.get("last_seq")) or 0)
             report.max_t = max(report.max_t, _opt_int(meta.get("last_t")) or 0)
+    if before_close is not None:
+        before_close(report)
     floor_t = max(now_ms, report.max_t, marker_t)
     current = hour_key(floor_t)
     for (fid, path, _state), rec, st in zip(parts, report.files, stats, strict=True):
@@ -360,6 +438,7 @@ class RawWriter:
         *,
         max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
         max_future_ms: int | None = DEFAULT_MAX_FUTURE_MS,
+        unflushed: str = "trim",
     ) -> None:
         """Open the archive for appending and repair leftover parts.
 
@@ -370,7 +449,22 @@ class RawWriter:
         ``max_future_ms`` bounds how far an explicit ``t`` passed to ``append()`` may run
         ahead of the clock (one hour by default; ``None`` turns the check off). Receive time
         never goes back, so one far-future ``t`` would otherwise pin every later event to it.
+
+        ``unflushed`` chooses what happens on startup to lines a crashed writer left on disk
+        past the last flush horizon (``state/flushed.json``). A crash in the middle of a flush
+        can leave later lines of one key without earlier lines of another key.
+
+        - ``"trim"`` (default): cut those lines from the open ``.part`` files, so the archive
+          holds exactly what flushes confirmed and every day's ``seq`` stays gap-free.
+        - ``"keep"``: keep them and record the ``seq`` range in ``raw_dir/.crash_gaps.json``;
+          daily manifests then report holes inside that range as ``crash_skips`` instead of
+          ``missing_seq``.
+
+        Without a usable marker nothing is trimmed or recorded.
         """
+        if unflushed not in ("trim", "keep"):
+            raise ValueError('unflushed must be "trim" or "keep"')
+        self.unflushed = unflushed
         validate_record_limit(max_record_bytes)
         if max_future_ms is not None and (
             isinstance(max_future_ms, bool) or not isinstance(max_future_ms, int) or max_future_ms < 0
@@ -411,8 +505,19 @@ class RawWriter:
             prev, marker_error = check_marker(self.marker_path)
             prev_seq = _opt_int(prev.get("seq"))
             prev_t = _opt_int(prev.get("t")) or 0
+            usable_seq = prev_seq if marker_error is None else None
+
+            def keep_crash_gap(report: RecoveryReport) -> None:
+                # Recorded before recovered hour files close: a closed file can be sealed
+                # and put in a manifest, which must already know why its seq skip.
+                if usable_seq is not None and report.max_seq > usable_seq:
+                    report.crash_gap = [usable_seq + 1, report.max_seq]
+                    record_crash_gap(self.raw_dir, usable_seq + 1, report.max_seq)
+
             self.recovery = recover_parts(
                 self.raw_dir, self.clock.now_ms(), prev_t, max_record_bytes=max_record_bytes,
+                horizon_seq=usable_seq if unflushed == "trim" else None,
+                before_close=keep_crash_gap if unflushed == "keep" else None,
             )
             if marker_error is not None:
                 self.recovery.marker_error = marker_error
@@ -610,7 +715,10 @@ class RawWriter:
             publish = seq_val is not None and (self.flushed_seq is None or seq_val > self.flushed_seq)
             flushed_hour = hour_key(t_val)
             file_ends = self._file_ends.copy() if flushed_hour == self._flushed_hour else {}
-            for hf, data, retire in work:
+            # Every buffer is durable before the marker moves, and the marker moves before any
+            # hour file is closed: a crash at any point leaves lines past the horizon only in
+            # open .part files, where recovery can see them (and trim them in "trim" mode).
+            for hf, data, _retire in work:
                 if data:
                     remaining = memoryview(data)
                     while remaining:
@@ -624,18 +732,19 @@ class RawWriter:
                     self.bytes_written += len(data)
                 if publish and hf.fid.hour_key == flushed_hour:
                     file_ends[hf.fid.part_path(Path()).as_posix()] = os.fstat(hf.fd).st_size
-                if retire:
-                    os.close(hf.fd)
-                    hf.fd = -1
-                    close_hour_file(hf.part, hf.closed)
-                    with self._lock:
-                        del self._retiring[hf.fid]
             self.flushes += 1
             if publish:
                 assert seq_val is not None
                 write_marker(self.marker_path, seq_val, t_val, file_ends=file_ends)
                 self.flushed_seq = seq_val
                 self._flushed_hour, self._file_ends = flushed_hour, file_ends
+            for hf, _data, retire in work:
+                if retire:
+                    os.close(hf.fd)
+                    hf.fd = -1
+                    close_hour_file(hf.part, hf.closed)
+                    with self._lock:
+                        del self._retiring[hf.fid]
         except BaseException:
             # A failed sync may have discarded dirty pages. Never retry this writer.
             with self._lock:
@@ -725,6 +834,14 @@ class RawWriter:
             "lines_total": self.lines_written,
             "max_buffered_bytes": maxbuf,
         }
+
+
+def record_crash_gap(raw_dir: Path, first: int, last: int) -> None:
+    """Durably add ``[first, last]`` to ``raw_dir/.crash_gaps.json`` (``unflushed="keep"``)."""
+    ranges = read_crash_gaps(raw_dir)
+    if [first, last] not in ranges:
+        ranges.append([first, last])
+    atomic_write_json(crash_gaps_path(raw_dir), {"ranges": sorted(ranges)}, indent=None)
 
 
 def write_marker(path: Path, seq: int, t: int, *, file_ends: dict[str, int] | None = None) -> None:

@@ -37,7 +37,7 @@ from rawseal.paths import (
     validate_stream,
 )
 from rawseal.reader import TailReader, _TailFile, count_lines_bytes, iter_events, iter_lines
-from rawseal.record import RawEvent, control_payload, decode, encode, seq_t
+from rawseal.record import DamagedRecord, RawEvent, control_payload, decode, encode, seq_t
 from rawseal.sealer import (
     SealError,
     oldest_pending_age_ms,
@@ -778,3 +778,37 @@ def test_closed_file_that_differs_from_seal_meta_keeps_both(tmp_path: Path) -> N
     rep = seal_pending(raw, level=3, window_log=20, clock=clock)
     assert any("both kept" in e for e in rep.errors)
     assert fid.closed_path(raw).exists() and fid.sealed_path(raw).exists()
+
+
+def test_open_part_counts_blank_lines_without_changing_reader_results(
+    tmp_path: Path, clock: FakeClock
+) -> None:
+    raw, state = tmp_path / "raw", tmp_path / "state"
+    fid = RawFileId("2026-01-15", "00", "telemetry", "s1")
+    path = fid.part_path(raw)
+    with RawWriter(raw, state, clock) as writer:
+        first = writer.append("telemetry", "s1", {"n": 1})
+        writer.flush()
+        second = RawEvent(seq=first.seq + 1, t=first.t, stream="telemetry", key="s1", payload={"n": 2})
+        first_line, second_line = encode(first), encode(second)
+        complete = first_line + b"\n" + second_line
+        path.write_bytes(complete + b'{"partial":')
+
+        assert count_lines_bytes(path, PART) == (3, len(complete))
+        assert list(iter_lines(path, PART)) == [first_line[:-1], second_line[:-1]]
+        assert list(iter_events(raw)) == [first, second]
+        assert list(iter_events(raw, state_dir=state)) == [first]
+        with TailReader(raw, state, start_ms=0) as tail:
+            assert tail.poll() == [first]
+
+
+def test_open_part_reports_damaged_record_on_its_physical_line(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    path = RawFileId("2026-01-15", "00", "telemetry", "s1").part_path(raw)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"\n\nnot JSON\n")
+
+    with pytest.raises(DamagedRecord) as error:
+        list(iter_events(raw))
+    assert error.value.source == path
+    assert error.value.line_number == 3

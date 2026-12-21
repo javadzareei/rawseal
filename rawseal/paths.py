@@ -13,6 +13,7 @@ and callers may optionally supply an allowlist of stream names.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Iterable
@@ -123,6 +124,28 @@ class RawFileId:
 def raw_writer_lock_path(raw_dir: Path) -> Path:
     """Return the lock that allows one ``RawWriter`` per raw directory, whatever its state directory."""
     return Path(raw_dir) / ".writer.lock"
+
+
+def crash_gaps_path(raw_dir: Path) -> Path:
+    """Return the record of ``seq`` ranges a ``RawWriter(unflushed="keep")`` kept after a crash."""
+    return Path(raw_dir) / ".crash_gaps.json"
+
+
+def read_crash_gaps(raw_dir: Path) -> list[list[int]]:
+    """Return the valid ``[first, last]`` seq ranges in ``raw_dir/.crash_gaps.json``, sorted."""
+    try:
+        data = json.loads(crash_gaps_path(raw_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    ranges = data.get("ranges") if isinstance(data, dict) else None
+    if not isinstance(ranges, list):
+        return []
+    return sorted(
+        [r[0], r[1]]
+        for r in ranges
+        if isinstance(r, list) and len(r) == 2
+        and all(isinstance(v, int) and not isinstance(v, bool) for v in r) and 0 < r[0] <= r[1]
+    )
 
 
 def day_lock_path(raw_dir: Path, day: str) -> Path:

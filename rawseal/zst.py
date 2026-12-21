@@ -12,10 +12,19 @@ from __future__ import annotations
 import zstandard as zstd
 
 DEFAULT_LEVEL = 19
+MIN_LEVEL = -131072  # zstd's fastest negative level
+MAX_LEVEL = zstd.MAX_COMPRESSION_LEVEL
 DEFAULT_WINDOW_LOG = 27
 MIN_WINDOW_LOG = 10
 MAX_WINDOW_LOG = 27
 MAX_WINDOW_SIZE = 1 << MAX_WINDOW_LOG
+
+
+def check_level(level: int) -> int:
+    """Reject out-of-range levels before zstd silently clamps them."""
+    if isinstance(level, bool) or not isinstance(level, int) or not MIN_LEVEL <= level <= MAX_LEVEL:
+        raise ValueError(f"level must be an integer from {MIN_LEVEL} to {MAX_LEVEL}, got {level!r}")
+    return level
 
 
 def check_window_log(window_log: int) -> int:
@@ -37,7 +46,7 @@ def seal_compressor(
 ) -> zstd.ZstdCompressor:
     """Create a zstd compressor configured with LDM, checksums, and content size."""
     params = zstd.ZstdCompressionParameters.from_level(
-        level,
+        check_level(level),
         window_log=check_window_log(window_log),
         enable_ldm=True,
         write_checksum=1,

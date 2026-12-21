@@ -62,8 +62,9 @@ def iter_lines(
 
 def _iter_numbered_lines(
     path: Path, state: str, *, max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
+    include_blank: bool = False,
 ) -> Iterator[tuple[int, bytes]]:
-    """Yield ``(line_number, line)`` for non-blank lines, counting blank lines too."""
+    """Yield complete lines and their physical line numbers, skipping blanks by default."""
     validate_record_limit(max_record_bytes)
     path = Path(path)
     with open(path, "rb") as fh:
@@ -72,17 +73,17 @@ def _iter_numbered_lines(
                 chunks = _iter_chunks(
                     reader, path, max_record_bytes, require_newline=True, keep_blank=True
                 )
-                yield from _numbered(chunks)
+                yield from _numbered(chunks, include_blank=include_blank)
         else:
             chunks = _iter_chunks(
                 fh, path, max_record_bytes, require_newline=state == CLOSED, keep_blank=True
             )
-            yield from _numbered(chunks)
+            yield from _numbered(chunks, include_blank=include_blank)
 
 
-def _numbered(lines: Iterator[bytes]) -> Iterator[tuple[int, bytes]]:
+def _numbered(lines: Iterator[bytes], *, include_blank: bool = False) -> Iterator[tuple[int, bytes]]:
     for line_number, line in enumerate(lines, start=1):
-        if line:
+        if include_blank or line:
             yield line_number, line
 
 
@@ -534,10 +535,12 @@ class TailReader:
 def count_lines_bytes(
     path: Path, state: str, *, max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
 ) -> tuple[int, int]:
-    """Return ``(line_count, uncompressed_bytes)`` for an hour file in ``state``."""
+    """Count complete lines and bytes, including blank lines in open part files."""
     lines = 0
     size = 0
-    for line in iter_lines(path, state, max_record_bytes=max_record_bytes):
+    for _, line in _iter_numbered_lines(
+        path, state, max_record_bytes=max_record_bytes, include_blank=state == PART,
+    ):
         lines += 1
         size += len(line) + 1
     return lines, size
