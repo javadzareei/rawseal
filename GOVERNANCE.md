@@ -63,11 +63,22 @@ Only the maintainer publishes releases. A release goes like this:
    under `Unreleased` in [CHANGELOG.md](CHANGELOG.md).
 2. A pull request sets the new version and moves the `Unreleased` entries
    under that version, and refreshes [CONTRIBUTORS.md](CONTRIBUTORS.md).
-3. It is merged once CI passes.
+3. It is merged once CI passes. Before the tag is created, all of this holds:
+   - the release commit is on `main` and every CI job on it is green;
+   - no open bug that loses data or gives wrong results is new since the last
+     release, and the ones that remain are named in the release notes;
+   - no dependency has a known vulnerability (Dependabot alerts, `pip-audit`);
+   - the version number is the same everywhere it is written, and the
+     changelog says what a user has to change when upgrading;
+   - the built wheel installs in a clean environment and over the previous
+     release, and the README quickstart works with it.
 4. The maintainer pushes a `vX.Y.Z` tag. The `Release` workflow
-   (`.github/workflows/release.yml`) lints, tests and builds the package, then
-   publishes it to PyPI with Trusted Publishing, so no PyPI token is stored in
-   this repository.
+   (`.github/workflows/release.yml`) stops unless the tagged commit is on
+   `main`, lints, tests and builds the package, and stops if the tag does not
+   match the version. The upload to PyPI then waits until the maintainer
+   approves it in the `pypi` environment. It uses Trusted Publishing, so no
+   PyPI token is stored in this repository. Starting the workflow by hand on
+   `main` rehearses all of this without uploading anything.
 5. The maintainer publishes a GitHub release for the tag with GitHub's
    generated release notes, which name the author of every pull request merged
    since the last release and list first-time contributors.
