@@ -1,0 +1,16 @@
+# Fails when a pull request adds or updates a dependency (a Python package or a GitHub Action) to a version
+# with a known vulnerability. GitHub compares the two sides; no code from the pull request runs.
+
+name: Dependency review
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
