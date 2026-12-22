@@ -69,15 +69,16 @@ jobs:
         with:
           name: dist
           path: dist/
-      - name: Install the test tools
-        run: python -m pip install --require-hashes --only-binary=":all:" -r .github/requirements-release-test.txt
-      - name: Install the wheel from the build job
-        run: python -m pip install --no-deps --no-index dist/*.whl
+      - name: Install the test tools and the wheel from the build job
+        run: |
+          python -m venv /tmp/test-env
+          /tmp/test-env/bin/pip install --require-hashes --only-binary=":all:" -r .github/requirements-release-test.txt
+          /tmp/test-env/bin/pip install --no-deps --no-index dist/*.whl
       - name: Lint and test
         run: |
-          ruff check .
-          python -m pytest -q
-      - run: python -m twine check --strict dist/*
+          /tmp/test-env/bin/ruff check .
+          /tmp/test-env/bin/python -m pytest -q
+      - run: /tmp/test-env/bin/twine check --strict dist/*
       - name: Smoke-test the built wheel outside the source tree
         run: |
           python -m venv /tmp/wheel-env
