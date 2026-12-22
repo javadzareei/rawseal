@@ -35,7 +35,7 @@ from .manifest import (
 )
 from .paths import PART, list_files, validate_key, validate_stream
 from .reader import TailReader, iter_events
-from .record import DEFAULT_MAX_RECORD_BYTES, DamagedRecord, RecordTooLong, encode
+from .record import DEFAULT_MAX_RECORD_BYTES, DamagedFile, DamagedRecord, RecordTooLong, encode
 from .sealer import Ownership, seal_pending
 from .timeutil import day_start_ms, next_day, parse_time_ms, validate_day
 from .writer import MARKER_NAME, check_marker
@@ -625,7 +625,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     try:
         return int(args.func(args))
-    except (DamagedRecord, RecordTooLong, OSError) as exc:
+    except (DamagedFile, DamagedRecord, RecordTooLong, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

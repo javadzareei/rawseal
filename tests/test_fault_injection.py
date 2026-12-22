@@ -111,6 +111,51 @@ def test_directory_fsyncs_follow_every_durable_change(
     assert _synced_with(calls, sealed.parent, {sealed.name}, {closed.name})
 
 
+# --- Crash between the link and the unlink of a closing hour --------------------------------
+
+
+def _leftover_part_after_sealing(store: Path) -> tuple[Path, FakeClock]:
+    """Close an hour as if killed between link and unlink, then let a sealer archive it."""
+    raw, clock = store / "raw", FakeClock(day_start_ms("2026-01-15"))
+    with RawWriter(raw, store / "state", clock) as w:
+        for n in range(3):
+            w.append("telemetry", "sensor", {"n": n})
+        w.close_all()
+    (closed,) = raw.rglob("*.jsonl")
+    part = closed.with_name(closed.name + ".part")
+    os.link(closed, part)
+    clock.advance(2 * HOUR_MS)
+    assert not seal_pending(raw, level=3, window_log=20, clock=clock).errors
+    assert part.exists() and not closed.exists()
+    return part, clock
+
+
+def test_leftover_link_of_a_sealed_hour_is_removed(tmp_path: Path) -> None:
+    part, clock = _leftover_part_after_sealing(tmp_path)
+    with RawWriter(tmp_path / "raw", tmp_path / "state", clock) as w:
+        assert [f.action for f in w.recovery.files] == ["closed"]
+    assert not part.exists()
+    assert not list((tmp_path / "raw").rglob("*.orphan"))
+    assert [ev.payload["n"] for ev in iter_events(tmp_path / "raw")] == [0, 1, 2]
+
+
+@pytest.mark.parametrize("damaged", ["part", "archive", "seal.json"])
+def test_leftover_part_is_kept_unless_the_archive_is_proven(tmp_path: Path, damaged: str) -> None:
+    part, clock = _leftover_part_after_sealing(tmp_path)
+    (sealed,) = (tmp_path / "raw").rglob("*.jsonl.zst")
+    (meta,) = (tmp_path / "raw").rglob("*.seal.json")
+    target = {"part": part, "archive": sealed, "seal.json": meta}[damaged]
+    target.chmod(0o644)
+    data = target.read_bytes()
+    if damaged == "part":
+        target.write_bytes(data + data.splitlines(keepends=True)[-1])
+    else:
+        target.write_bytes(data[:-10])
+    with RawWriter(tmp_path / "raw", tmp_path / "state", clock) as w:
+        assert [f.action for f in w.recovery.files] == ["orphaned"]
+    assert part.with_name(part.name + ".orphan").exists()
+
+
 # --- SIGKILL loop ------------------------------------------------------------------------
 
 # Simulated time runs SPEED times faster than real time, so hours roll over during the

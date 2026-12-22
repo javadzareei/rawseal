@@ -1,6 +1,6 @@
 # rawseal roadmap
 
-The 0.x releases (current: `0.3.1`) focus on the single-host append-only raw event store, crash-safe writer, verify-by-decompression zstd sealer, bounded-memory readers, hash-chained daily manifests, and CLI.
+The 0.x releases (current: `0.4.0`) focus on the single-host append-only raw event store, crash-safe writer, verify-by-decompression zstd sealer, bounded-memory readers, hash-chained daily manifests, and CLI.
 
 <!-- status:start -->
 ## Current status

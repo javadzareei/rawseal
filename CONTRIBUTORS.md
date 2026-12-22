@@ -35,3 +35,7 @@ Maintainer: [@javadzareei](https://github.com/javadzareei)
   - [#59](https://github.com/javadzareei/rawseal/pull/59) Report damaged archive lines without a traceback in cat
 - [@limeefun](https://github.com/limeefun)
   - [#70](https://github.com/javadzareei/rawseal/pull/70) Report CLI filesystem errors and reject zero poll intervals
+- [@RamiNoodle733](https://github.com/RamiNoodle733)
+  - [#71](https://github.com/javadzareei/rawseal/pull/71) Reject compression levels that zstd would silently clamp
+- [@M4aXim](https://github.com/M4aXim)
+  - [#30](https://github.com/javadzareei/rawseal/pull/30) Count blank lines in open part files

@@ -45,6 +45,10 @@ class RecordTooLong(ValueError):
     """A JSON Lines record exceeded the configured byte limit."""
 
 
+class DamagedFile(ValueError):
+    """A whole hour file failed an integrity check, such as a missing final newline."""
+
+
 class DamagedRecord(ValueError):
     """A stored record line could not be decoded.
 

@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes are provided for the latest `0.3.x` release. Older releases do not get fixes; upgrade with
+Security fixes are provided for the latest `0.4.x` release. Older releases do not get fixes; upgrade with
 `pip install -U rawseal`.
 
 ## Reporting a vulnerability

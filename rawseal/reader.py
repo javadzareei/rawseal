@@ -35,6 +35,7 @@ from .paths import (
 )
 from .record import (
     DEFAULT_MAX_RECORD_BYTES,
+    DamagedFile,
     DamagedRecord,
     RawEvent,
     decode,
@@ -95,7 +96,19 @@ def _iter_chunks(
         lines, rest = split_record_chunk(rest, chunk, limit, path)
         yield from lines if keep_blank else (line for line in lines if line)
     if rest and require_newline:
-        raise ValueError(f"{path}: file does not end with a newline")
+        raise DamagedFile(f"{path}: file does not end with a newline")
+
+
+def _decode_record(
+    line: bytes, *, stream: str, key: str, path: Path, line_number: int,
+) -> RawEvent:
+    """Decode one complete line, naming the file and physical line on failure."""
+    try:
+        return decode(line, stream=stream, key=key)
+    except json.JSONDecodeError:
+        raise DamagedRecord(path, line_number, "not valid JSON") from None
+    except ValueError as exc:
+        raise DamagedRecord(path, line_number, str(exc)) from exc
 
 
 def iter_file(
@@ -114,13 +127,13 @@ def iter_file(
             lines = _iter_numbered_lines(candidate, state, max_record_bytes=max_record_bytes)
             for line_number, line in lines:
                 emitted = True
-                try:
-                    event = decode(line, stream=fid.stream, key=fid.key)
-                except json.JSONDecodeError:
-                    raise DamagedRecord(candidate, line_number, "not valid JSON") from None
-                except ValueError as exc:
-                    raise DamagedRecord(candidate, line_number, str(exc)) from exc
-                yield event
+                yield _decode_record(
+                    line,
+                    stream=fid.stream,
+                    key=fid.key,
+                    path=candidate,
+                    line_number=line_number,
+                )
             return
         except FileNotFoundError as exc:
             if emitted:
@@ -245,7 +258,9 @@ class _TailFile:
         self._zst_fh: BinaryIO | None = None
         self._zst_reader: Any = None
         self.state: str | None = None
+        self.path: Path | None = None
         self.offset = 0
+        self.line_number = 0
         self.rest = b""
         self.events: deque[RawEvent] = deque()
         self.finished = False
@@ -263,19 +278,35 @@ class _TailFile:
                     self._zst_fh = fh
                     self._zst_reader = reader
                     self.state = SEALED
+                    self.path = path
                     return True
                 self.fd = os.open(path, os.O_RDONLY)
                 self.state = state
+                self.path = path
                 return True
             except FileNotFoundError:
                 continue
         return False
 
+    def _current_path(self) -> Path:
+        assert self.path is not None
+        return self.path
+
     def _take_lines(self, data: bytes) -> None:
-        lines, self.rest = split_record_chunk(self.rest, data, self.max_record_bytes, self.fid)
+        path = self._current_path()
+        lines, self.rest = split_record_chunk(self.rest, data, self.max_record_bytes, path)
         for line in lines:
+            self.line_number += 1
             if line:
-                self.events.append(decode(line, stream=self.fid.stream, key=self.fid.key))
+                self.events.append(
+                    _decode_record(
+                        line,
+                        stream=self.fid.stream,
+                        key=self.fid.key,
+                        path=path,
+                        line_number=self.line_number,
+                    )
+                )
 
     def close(self) -> None:
         """Close any open file descriptor or zstd streaming reader."""
@@ -306,6 +337,7 @@ class _TailFile:
         if self.state is None and not self._open():
             self.finished = True
             return
+        path = self._current_path()
 
         end = None
         if file_ends is not None:
@@ -324,7 +356,7 @@ class _TailFile:
                         # marker. Only probe EOF once the entire frame is durable.
                         if read_json_dict(self.seal_meta).get("content_bytes") == self.offset:
                             if self.rest or self._zst_reader.read(1):
-                                raise ValueError(f"{self.fid}: sealed file disagrees with its metadata")
+                                raise DamagedFile(f"{path}: sealed file disagrees with its metadata")
                             self.finished = True
                             self.close()
                         break
@@ -332,7 +364,7 @@ class _TailFile:
                 if not chunk:
                     if self.rest:
                         self.close()
-                        raise ValueError(f"{self.fid}: sealed file does not end with a newline")
+                        raise DamagedFile(f"{path}: file does not end with a newline")
                     self.finished = True
                     self.close()
                     break
@@ -356,19 +388,36 @@ class _TailFile:
                 break
             cursor += len(data)
             budget -= len(data)
-            lines, pending = split_record_chunk(pending, data, self.max_record_bytes, self.fid)
+            lines, pending = split_record_chunk(pending, data, self.max_record_bytes, path)
             for line in lines:
+                line_number = self.line_number + 1
                 if line:
                     # Legacy markers lack byte bounds. Probe the sequence without
                     # advancing the committed position or buffering the event.
-                    if end is None and seq_t(line)[0] > horizon:
-                        return
-                    self.events.append(decode(line, stream=self.fid.stream, key=self.fid.key))
+                    if end is None:
+                        try:
+                            first_seq = seq_t(line)[0]
+                        except json.JSONDecodeError:
+                            raise DamagedRecord(path, line_number, "not valid JSON") from None
+                        except ValueError as exc:
+                            raise DamagedRecord(path, line_number, str(exc)) from exc
+                        if first_seq > horizon:
+                            return
+                    self.events.append(
+                        _decode_record(
+                            line,
+                            stream=self.fid.stream,
+                            key=self.fid.key,
+                            path=path,
+                            line_number=line_number,
+                        )
+                    )
                 self.offset += len(line) + 1
+                self.line_number = line_number
         if is_closed and cursor >= size:
             if pending:
                 self.close()
-                raise ValueError(f"{self.fid}: closed file does not end with a newline")
+                raise DamagedFile(f"{path}: file does not end with a newline")
             if self.state == CLOSED or self.offset:
                 self.finished = True
                 self.close()

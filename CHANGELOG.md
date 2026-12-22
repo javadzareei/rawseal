@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-- CI pins every GitHub Action to a commit, checks out without saved credentials, lints the workflows with zizmor and reports test coverage.
+## 0.4.0 (2026-12-22)
+
+Restarts after a crash or a power cut are safer, and daily manifests show gaps they used to hide. After a crash in the middle of a flush, lines that no flush confirmed are now cut by default; pass `unflushed="keep"` to keep them.
+
+- Added `RawWriter(unflushed="trim" | "keep")`. After a crash in the middle of a flush, lines past `state/flushed.json` are cut by default, so the day stays complete. With `"keep"` they stay and daily manifests report the holes as `crash_skips`.
+- After a power cut, `RawWriter` cuts unreadable bytes past the last confirmed flush instead of refusing to start, and reports them in `recovery.files[].damaged_bytes`. Damage to a confirmed line raises `DamagedRecord` with the file and line.
 - The sealer now hashes the compressed file through the same handle that wrote and verified it, and checks that the renamed file is still that file before it writes `seal.json` and before it removes the closed copy, instead of reading the path again after the rename.
 - `rawseal seal --adopt-orphans` (`seal_pending(adopt_orphans=True)`) deals with leftovers that were reported on every pass: a sealed file whose `seal.json` is gone gets a new `seal.json` computed from the sealed file (marked `"adopted": true`, because no closed copy is left to compare it with), and a `seal.json` whose sealed file and closed copy are both gone is renamed to `HH.seal.json.lost` so the day can be published. Without the flag, the errors now say what happened and what to do.
 - A provisional manifest can be built again on a live day. Each build replaces the earlier snapshot and its digest. Before, a second build failed once any new event had arrived.
@@ -10,6 +15,9 @@
 - Manifests report recorder downtime: `completeness.downtime` lists, for each writer start, the time from the last event before it to the start itself, and `completeness.downtime_ms` adds them up. A restart still counts as complete, but the hours with nothing recorded are now visible.
 - A manifest lists an earlier day that has archive files but no manifest as a problem, and a final manifest is refused while such a day lies between it and the previous manifest, because that day could never join the chain afterwards.
 - The docs now say that the manifest chain needs an outside record of its newest digest to detect a deleted latest day, and that the writer's sequence floor reads only the newest two days of archive files when the state directory is lost.
+- `rawseal seal`, `seal_compressor()` and `seal_pending()` reject a compression level that zstd would silently clamp, instead of recording a setting that was not used.
+- `count_lines_bytes()` counts complete blank lines in open part files. It still ignores an unfinished last line, and event readers still skip blank lines.
+- CI pins every GitHub Action to a commit, checks out without saved credentials, lints the workflows with zizmor and reports test coverage.
 
 ## 0.3.1 (2026-12-20)
 

@@ -214,6 +214,10 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
   keep them instead: the writer records the range in `raw/.crash_gaps.json`, and manifests list
   holes inside it as `crash_skips` rather than `missing_seq`, so the day still counts as
   complete. Nothing is cut or recorded when `flushed.json` is missing or unusable.
+- **Damaged bytes after a power cut**: if a line after the last confirmed flush cannot be read, the
+  next `RawWriter` cuts the file before that line, logs a warning with the file name and reports
+  `damaged_bytes` in `RawWriter.recovery.files`. Damage to a confirmed line is never cut away:
+  opening the writer raises `DamagedRecord`, which names the file and the line.
 - **Explicit timestamps**: `append(..., t=...)` refuses a `t` more than one hour ahead of the
   clock, because receive time never goes back and one bad timestamp would hold every later event
   at it. Pass `max_future_ms=` to `RawWriter` to change the limit, or `None` to turn it off.

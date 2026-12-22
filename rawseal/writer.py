@@ -35,6 +35,7 @@ from .fsutil import (
     open_regular,
     read_json,
     read_json_dict,
+    sha256_file,
     single_instance,
 )
 from .paths import (
@@ -55,9 +56,11 @@ from .paths import (
 )
 from .record import (
     DEFAULT_MAX_RECORD_BYTES,
+    DamagedRecord,
     RawEvent,
     check_record_size,
     encode,
+    parse_record_line,
     seq_t,
     validate_record_limit,
 )
@@ -88,6 +91,7 @@ class RecoveredFile:
     action: str  # closed | reopened | deleted-empty | orphaned
     lines_cut: int = 0
     above_horizon: int = 0  # whole lines past the flush horizon cut in "trim" mode
+    damaged_bytes: int = 0  # cut because a line past the last confirmed flush was unreadable
 
 
 @dataclass
@@ -204,6 +208,90 @@ def _truncate_partial_line(path: Path, chunk_size: int = _SCAN_CHUNK) -> tuple[i
         return _truncate_partial_fd(wfd, size, chunk_size)
 
 
+def _damaged_line(path: Path, offset: int, reason: object) -> DamagedRecord:
+    """Build the error for the unreadable line of ``path`` that holds the byte at ``offset``."""
+    line_number = 1
+    with path.open("rb") as fh:
+        while offset > 0 and (data := fh.read(min(offset, _SCAN_CHUNK))):
+            line_number += data.count(b"\n")
+            offset -= len(data)
+    return DamagedRecord(path, line_number, f"damaged, cannot recover the file: {reason}")
+
+
+def _order_fields(line: bytes, path: Path) -> tuple[int, int]:
+    """Return ``(seq, t)`` of the last line of ``path``, or say which line is unreadable."""
+    try:
+        return seq_t(line)
+    except ValueError as exc:
+        end = path.stat().st_size
+        with path.open("rb") as fh:
+            while end > 0:
+                fh.seek(end - 1)
+                if fh.read(1) != b"\n":
+                    break
+                end -= 1
+        raise _damaged_line(path, max(end - 1, 0), exc) from exc
+
+
+def _confirmed_size(marker: dict[str, Any], fid: RawFileId) -> int | None:
+    """Return the size of ``fid``'s part file at the last confirmed flush, or None if unknown.
+
+    The marker lists the files of its own UTC hour. Nothing in a later hour was confirmed.
+    Everything in an earlier hour was, but the marker does not say how much that is.
+    """
+    ends, t = marker.get("file_ends"), _opt_int(marker.get("t"))
+    if not isinstance(ends, dict) or t is None or fid.hour_key < hour_key(t):
+        return None
+    if fid.hour_key > hour_key(t):
+        return 0
+    size = _opt_int(ends.get(fid.part_path(Path()).as_posix(), 0))
+    return size if size is not None and size >= 0 else None
+
+
+def _cut_damaged_tail(
+    path: Path, confirmed: int, fid: RawFileId, max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
+) -> int:
+    """Cut ``path`` before its first unreadable line past ``confirmed``; return the bytes cut.
+
+    ``confirmed`` is the size of the file at its last confirmed flush. A power cut can leave
+    any bytes after it, also bytes that end in a newline and look like a whole line. A last
+    line without a newline is left for ``_truncate_partial_line``.
+    """
+    with _open_for_repair(path) as (fd, size):
+        if size < confirmed:
+            log.warning(
+                "%s has %d bytes, but the last flush confirmed %d: confirmed lines are missing",
+                path, size, confirmed,
+            )
+            return 0
+        if confirmed and os.pread(fd, 1, confirmed - 1) != b"\n":
+            raise _damaged_line(path, confirmed - 1, "a flush had confirmed this line")
+        good = confirmed
+        with os.fdopen(os.dup(fd), "rb") as fh:
+            fh.seek(confirmed)
+            while good < size:
+                line = fh.readline(max_record_bytes + 1)
+                if not line.endswith(b"\n"):
+                    if good + len(line) == size:
+                        return 0
+                    break
+                if line != b"\n":
+                    try:
+                        parse_record_line(line, stream=fid.stream, key=fid.key)
+                    except (ValueError, RecursionError):
+                        break
+                good += len(line)
+        if good == size:
+            return 0
+        os.ftruncate(fd, good)
+        full_fsync(fd)
+    log.warning(
+        "cut %d bytes from the end of %s: the line at byte %d is damaged, and no flush had "
+        "confirmed it", size - good, path, good,
+    )
+    return size - good
+
+
 def _trim_above_horizon(
     path: Path,
     horizon: int,
@@ -240,8 +328,13 @@ def _trim_above_horizon(
                 buf_start = read_start
             check_record_size(nl - start, max_record_bytes, path)
             line = buf[start - buf_start : nl - buf_start]
-            if line and seq_t(line)[0] <= horizon:
-                break
+            if line:
+                try:
+                    seq_val = seq_t(line)[0]
+                except ValueError as exc:
+                    raise _damaged_line(path, start, exc) from exc
+                if seq_val <= horizon:
+                    break
             cut += int(bool(line))
             end = start
         if end != size:
@@ -298,6 +391,30 @@ def close_hour_file(part: Path, closed: Path) -> None:
     fsync_dir(closed.parent)
 
 
+def _same_file(path: Path, closed: Path) -> bool:
+    """Whether both names are one file. A sealer may remove ``closed`` at any moment."""
+    try:
+        return path.samefile(closed)
+    except FileNotFoundError:
+        return False
+
+
+def _is_sealed_copy(path: Path, fid: RawFileId, raw_dir: Path) -> bool:
+    """Whether ``path`` holds exactly the bytes that were sealed for its hour.
+
+    A crash between the link and the unlink in ``close_hour_file`` leaves both names. If a
+    sealer archives the closed one before the writer restarts, only the open name is left.
+    """
+    meta = read_json_dict(fid.seal_meta_path(raw_dir))
+    if (meta.get("content_sha256"), meta.get("content_bytes")) != sha256_file(path):
+        return False
+    try:
+        sealed = sha256_file(fid.sealed_path(raw_dir))
+    except FileNotFoundError:
+        return False
+    return (meta.get("zst_sha256"), meta.get("zst_bytes")) == sealed
+
+
 def recover_parts(
     raw_dir: Path,
     now_ms: int,
@@ -306,6 +423,7 @@ def recover_parts(
     *,
     max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
     horizon_seq: int | None = None,
+    marker: dict[str, Any] | None = None,
     before_close: Callable[[RecoveryReport], None] | None = None,
 ) -> RecoveryReport:
     """Repair leftover ``.jsonl.part`` files and recover high-water ``seq`` and ``t``.
@@ -314,6 +432,10 @@ def recover_parts(
     a larger ``seq`` are also cut from open ``.part`` files: they reached the disk but no
     flush ever confirmed them, and a crash in the middle of a flush can leave some of them
     without the lines of other keys that came before them.
+
+    ``marker`` is the usable marker itself. Its ``file_ends`` say how many bytes of each file
+    a flush confirmed. If a line after that point is unreadable, the file is cut before it. An
+    unreadable line anywhere else raises ``DamagedRecord``, which names the file and the line.
 
     ``before_close`` is called with the report once every file is repaired and ``max_seq``
     is known, before any recovered hour file is closed and so becomes eligible for sealing.
@@ -325,10 +447,14 @@ def recover_parts(
     for fid, path, _state in parts:
         closed = fid.closed_path(raw_dir)
         sealed = fid.sealed_path(raw_dir)
-        cut = lines_cut = 0
+        cut = lines_cut = damaged = 0
         if not closed.exists() and not sealed.exists():
+            confirmed = None if marker is None else _confirmed_size(marker, fid)
+            if confirmed is not None:
+                damaged = _cut_damaged_tail(path, confirmed, fid, max_record_bytes)
             before, after = _truncate_partial_line(path)
             lines_cut = int(before != after)
+            before += damaged
             if horizon_seq is not None:
                 after, cut = _trim_above_horizon(
                     path, horizon_seq, max_record_bytes=max_record_bytes
@@ -345,11 +471,11 @@ def recover_parts(
         stats.append(st)
         line = _last_line(path, max_record_bytes=max_record_bytes)
         if line:
-            seq_val, t_val = seq_t(line)
+            seq_val, t_val = _order_fields(line, path)
             report.max_seq = max(report.max_seq, seq_val)
             report.max_t = max(report.max_t, t_val)
         report.files.append(
-            RecoveredFile(str(path), before, after, "pending", lines_cut, cut)
+            RecoveredFile(str(path), before, after, "pending", lines_cut, cut, damaged)
         )
     days = sorted(
         {fid.day for fid, _p, _s in list_files(raw_dir, streams=streams, states=(CLOSED, SEAL_META))}
@@ -360,7 +486,7 @@ def recover_parts(
         if state == CLOSED:
             line = _last_line(path, max_record_bytes=max_record_bytes)
             if line:
-                seq_val, t_val = seq_t(line)
+                seq_val, t_val = _order_fields(line, path)
                 report.max_seq = max(report.max_seq, seq_val)
                 report.max_t = max(report.max_t, t_val)
         else:
@@ -382,7 +508,9 @@ def recover_parts(
         elif fid.hour_key >= current and not closed.exists() and not sealed.exists():
             rec.action = "reopened"
             report.reopened.append(fid)
-        elif closed.exists() and path.samefile(closed):
+        elif _same_file(path, closed) or (
+            sealed.exists() and not closed.exists() and _is_sealed_copy(path, fid, raw_dir)
+        ):
             path.unlink()
             fsync_dir(path.parent)
             rec.action = "closed"
@@ -517,6 +645,7 @@ class RawWriter:
             self.recovery = recover_parts(
                 self.raw_dir, self.clock.now_ms(), prev_t, max_record_bytes=max_record_bytes,
                 horizon_seq=usable_seq if unflushed == "trim" else None,
+                marker=prev,
                 before_close=keep_crash_gap if unflushed == "keep" else None,
             )
             if marker_error is not None:
