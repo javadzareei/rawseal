@@ -74,6 +74,8 @@ jobs:
           python -m venv /tmp/test-env
           /tmp/test-env/bin/pip install --require-hashes --only-binary=":all:" -r .github/requirements-release-test.txt
           /tmp/test-env/bin/pip install --no-deps --no-index dist/*.whl
+          # The tests read the source folder, so the wheel must hold the same files.
+          diff -r -x __pycache__ rawseal /tmp/test-env/lib/python3.13/site-packages/rawseal
       - name: Lint and test
         run: |
           /tmp/test-env/bin/ruff check .
