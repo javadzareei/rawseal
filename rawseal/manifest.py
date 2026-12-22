@@ -43,7 +43,13 @@ from .paths import (
     read_crash_gaps,
     validate_stream,
 )
-from .record import DEFAULT_MAX_RECORD_BYTES, parse_record_line, split_record_chunk, validate_record_limit
+from .record import (
+    DEFAULT_MAX_RECORD_BYTES,
+    RecordTooLong,
+    parse_record_line,
+    split_record_chunk,
+    validate_record_limit,
+)
 from .timeutil import DAY_MS, Clock, day_start_ms, is_valid_day, validate_day
 from .zst import decompressor
 
@@ -174,6 +180,8 @@ def _scan(
                     yield seq_val, t_val, fid, restart_fn(fid, line, obj)
             if rest:
                 problems.append(f"{fid.rel_sealed()}: sealed file does not end with a newline")
+    except RecordTooLong as exc:
+        problems.append(str(exc))
     except Exception as exc:
         problems.append(f"{fid.rel_sealed()}: decompression failed: {type(exc).__name__}: {exc}")
     finally:
