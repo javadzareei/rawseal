@@ -17,6 +17,8 @@ permissions:
   contents: read
 
 jobs:
+  # Makes the files. Nothing is installed here except the build tools, at the versions and hashes in
+  # requirements-build.txt, so a bad release of a test dependency cannot change what is published.
   build:
     runs-on: ubuntu-latest
     steps:
@@ -33,17 +35,10 @@ jobs:
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
         with:
           python-version: "3.13"
-      - name: Install package and dev dependencies
-        run: python -m pip install -e ".[dev]" build twine
-      - name: Lint and test
-        run: |
-          ruff check .
-          python -m pytest -q
-      - name: Build and check distributions
-        run: |
-          rm -rf dist
-          python -m build
-          python -m twine check --strict dist/*
+      - name: Install the build tools
+        run: python -m pip install --require-hashes --only-binary=":all:" -r .github/requirements-build.txt
+      - name: Build the sdist and the wheel
+        run: python -m build --no-isolation
       - name: Check that the tag matches the package version
         if: github.ref_type == 'tag'
         run: |
@@ -53,6 +48,34 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not match package version $version" >&2
             exit 1
           fi
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # Checks the source and the files from the build job.
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: dist
+          path: dist/
+      - name: Install package and dev dependencies
+        run: python -m pip install -e ".[dev]" twine
+      - name: Lint and test
+        run: |
+          ruff check .
+          python -m pytest -q
+      - run: python -m twine check --strict dist/*
       - name: Smoke-test the built wheel outside the source tree
         run: |
           python -m venv /tmp/wheel-env
@@ -60,14 +83,9 @@ jobs:
           cd /tmp
           /tmp/wheel-env/bin/python -c "import rawseal, sys; assert rawseal.__file__.startswith(sys.prefix), rawseal.__file__"
           /tmp/wheel-env/bin/rawseal --version
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: dist
-          path: dist/
-          if-no-files-found: error
 
   publish:
-    needs: build
+    needs: [build, test]
     runs-on: ubuntu-latest
     environment:
       name: pypi
