@@ -565,6 +565,9 @@ def _publish_manifest(
 ) -> dict[str, Any]:
     # Serialize the manifest chain and exclude new hour files for the day being published.
     with single_instance(manifest_dir / ".manifest.lock"):
+        # Leftovers from a publish that crashed before its rename; the lock rules out a live writer.
+        for stale in manifest_dir.glob("*.json*.tmp"):
+            stale.unlink(missing_ok=True)
         if provisional:
             # A provisional manifest is a snapshot of a day that may still be growing, so a
             # new build replaces the previous snapshot and its digest.
