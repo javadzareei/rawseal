@@ -19,6 +19,8 @@ It exits with status 1. On an intact store it prints `checksums: ok` and exits 0
 
 Linux and macOS, Python 3.11+, one dependency (`zstandard`): `pip install rawseal`.
 
+You already record with something else? [`rawseal check`](https://github.com/javadzareei/rawseal#check-files-from-another-recorder) finds gaps, damage and thin days in JSON Lines files of any recorder.
+
 A longer description: writers append compact JSON Lines to hourly files per `(stream, key)` with block-allocated monotonic sequence numbers (`seq`) and non-decreasing UTC receive times (`t`). A durable flush horizon (`state/flushed.json`) lets live consumers tail committed events safely. Completed hours are sealed once into Zstandard (`.jsonl.zst`) archives with verify-by-decompression integrity checks, optional POSIX ownership handoff, and hash-chained daily manifests.
 
 > **Platform requirement:** `rawseal` relies on POSIX file semantics (`fcntl.flock`, `os.fsync` on directories, atomic `os.replace`/`os.link`, `os.pread`, `O_NOFOLLOW`, and POSIX permissions/ownership) and targets **Linux and macOS**. Windows and other non-POSIX platforms are not supported: `fcntl` is unavailable there, so importing `rawseal` fails immediately (`ModuleNotFoundError`) rather than running without store locks.
@@ -63,6 +65,30 @@ Clean up the temporary demo store when finished:
 ```bash
 rm -rf "$DEMO_DIR"
 ```
+
+## Check files from another recorder
+
+`rawseal check` looks for missing data in JSON Lines files that any program wrote, plain or compressed with gzip or Zstandard. It needs no rawseal store and writes nothing. It is newer than release 0.4.0; until the next release, install it with `pip install git+https://github.com/javadzareei/rawseal`.
+
+Here every line of a recording has a number `u` that grows by one and a time `E` in milliseconds:
+
+```console
+$ rawseal check data/*.jsonl.gz --seq-field u --time-field E --min-volume-ratio 0.5
+data/2026-01-18.jsonl.gz: 1,440 lines, 2026-01-18T00:00:00Z to 23:59:00Z, ok
+data/2026-01-19.jsonl.gz: line 701: 3 numbers missing (2141 to 2143)
+data/2026-01-20.jsonl.gz: 120 lines, below 0.5 x the median 1,440 of the 2 earlier files
+2 problems in 3 files
+```
+
+Without options it reports lines that are not JSON, a last line without a newline, and compressed files that are cut off or damaged. The options add checks:
+
+- `--seq-field NAME`: missing, repeated and decreasing numbers. Each number is compared with the one in the line before, so a line that arrived late shows up as a gap, a step back and a second gap.
+- `--time-field NAME`: time that goes back, by more than `--max-back SECONDS` (default 0) from the latest time so far. `--time-unit` is `ms` (default), `s`, `us`, `ns` or `iso`.
+- `--min-volume-ratio R`: a file with fewer than `R` times the median line count of up to `--baseline-files` files before it (default 7). It finds a day that has no gap but is much thinner than usual. Empty files and files that could not be read to the end are left out of the median.
+
+Name the files in time order: numbers and times go on from one file to the next. Use `--per-file` if they start again in each file or if the files hold different feeds. Write nested fields with dots (`data.u`). A file in which several feeds with their own numbers are mixed has to be split first.
+
+Exit codes: `0` no problems, `1` problems, `2` nothing could be checked (no readable line, or no line has the field) or a wrong option. `--json` prints the result for scripts, and `--max-problems N` lists more than 10 problems of each kind per file.
 
 ## Python API overview
 
@@ -163,6 +189,7 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
 | `rawseal verify` | Verify manifest hash chain and re-hash sealed files | `--store`, `--raw-dir`, `--manifest-dir`, `--day`, `--chain-only`, `--strict`, `--allow-empty`, `--min-volume-ratio`, `--baseline-days`, `--expect-low-volume`, `--json` |
 | `rawseal cat` | Stream events in exact global `seq` order as JSONL | `--store`, `--raw-dir`, `--state-dir`, `--day`, `--start`, `--end`, `--stream`, `--key`, `--limit`, `--include-unflushed`, `--max-record-bytes` |
 | `rawseal tail` | Tail durable events up to `state/flushed.json` as JSONL; `--limit N` emits the first N matching events from `--start` (the beginning by default), not the last N | `--store`, `--raw-dir`, `--state-dir`, `--start`, `--stream`, `--key`, `--max-events`, `--follow`, `--poll-interval`, `--limit`, `--max-record-bytes` |
+| `rawseal check` | [Check JSON Lines files of another recorder](https://github.com/javadzareei/rawseal#check-files-from-another-recorder) for gaps, damage and thin files | `--seq-field`, `--time-field`, `--time-unit`, `--max-back`, `--min-volume-ratio`, `--baseline-files`, `--per-file`, `--max-problems`, `--max-record-bytes`, `--json` |
 
 `--start` and `--end` accept integer UTC epoch milliseconds, `YYYY-MM-DD`, or ISO-8601 UTC strings (for example `2026-01-15T01:00:00Z`).
 
@@ -171,7 +198,7 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
 - **Exit codes**:
   - `0`: success (also returned cleanly by `cat` and `tail` when downstream closes stdout with a broken pipe, such as `| head -n 1`).
   - `1`: runtime, lock, sealing, verification, or strict completeness failure (`InstanceLocked`, `NotReady`, `FileExistsError`, hash/chain mismatch, missing manifest directory, or `--strict` incomplete day).
-  - `2`: invalid arguments or flag combinations (malformed `--day`, `--stream`, `--key`, unknown `--owner-user`, negative `--max-files`, non-positive `--poll-interval`, conflicting flags).
+  - `2`: invalid arguments or flag combinations (malformed `--day`, `--stream`, `--key`, unknown `--owner-user`, negative `--max-files`, non-positive `--poll-interval`, conflicting flags), or a `check` that found nothing to check.
 - **Flag interactions**:
   - `rawseal cat`: `--day` is a shorthand for `[day, next_day)` and cannot be combined with `--start` or `--end`. Open `.jsonl.part` files are read only up to the flush marker in `--state-dir` (default `<store>/state`), so lines a running writer has not confirmed are left out. `--include-unflushed` reads them too, which suits an archive no writer is using. With no usable marker, `cat` warns and reads open files in full.
   - `rawseal tail`: `--max-events` caps events returned per `poll()` call; `--limit` caps total emitted events across polls; `--poll-interval` must be finite and `> 0`.

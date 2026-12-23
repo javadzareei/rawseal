@@ -109,6 +109,15 @@ If a crash occurs at any step, the next `seal_pending()` call repairs it:
 
 `verify_chain()` verifies every manifest's JSON structure, `.sha256` sidecar, and `prev` chain links. By default it also reports prefix truncation if the earliest manifest on disk has a non-null `prev` link (callers that intentionally prune old head manifests can pass `allow_truncated_head=True`). `verify_files()` and `verify_entries()` confine all entry paths inside the store root (or optional `raw_dir`), rejecting path traversal and external symlinks.
 
+### 8. Checks of foreign files (`rawseal/check.py`)
+
+`check_files()` reads JSON Lines files of other recorders and never touches a store. It has its own line reader, because the archive readers expect rawseal's file names, envelope and final newline and stop at the first damaged line, while a check has to go on and count.
+
+- The first bytes decide between plain, gzip and Zstandard. Zstandard frames are followed one by one with `decompressobj()`, because a `stream_reader` ends without an error in the middle of a cut-off frame. Input goes in 256 bytes at a time, which bounds the output of one step to about 8 MiB. The record limit applies to every line.
+- JSON numbers are kept as text, so numbers of any size stay exact and a quoted number equals a plain one. Times become integer nanoseconds.
+- A number is compared with the one in the line before. A time is compared with the latest one so far, so small steps back within `--max-back` cannot add up unseen. After a step back is reported, the check goes on from the new value.
+- `low-volume` uses the median like `verify_volume()`. Files that were not read to their end are neither compared nor part of a baseline.
+
 ## Failure and publication boundaries
 
 A write or sync failure poisons the writer instance. If the allocator returns a different sequence
