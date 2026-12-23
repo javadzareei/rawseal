@@ -68,7 +68,7 @@ rm -rf "$DEMO_DIR"
 
 ## Check files from another recorder
 
-`rawseal check` looks for missing data in JSON Lines files that any program wrote, plain or compressed with gzip or Zstandard. It needs no rawseal store and writes nothing. It is newer than release 0.4.0; until the next release, install it with `pip install git+https://github.com/javadzareei/rawseal`.
+`rawseal check` looks for missing data in JSON Lines files that any program wrote, plain or compressed with gzip or Zstandard. It needs no rawseal store and writes nothing. It is new in 0.5.0; if `rawseal` does not know the command, run `pip install --upgrade rawseal`.
 
 Here every line of a recording has a number `u` that grows by one and a time `E` in milliseconds:
 
