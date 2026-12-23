@@ -38,6 +38,7 @@ from .record import (
     DamagedFile,
     DamagedRecord,
     RawEvent,
+    RecordTooLong,
     decode,
     seq_t,
     split_record_chunk,
@@ -262,6 +263,10 @@ class _TailFile:
         self.offset = 0
         self.line_number = 0
         self.rest = b""
+        # A sealed stream cannot be read again, so its lines wait here until they decode,
+        # and a record over the size limit is remembered: both raise on every later fill.
+        self._lines: deque[bytes] = deque()
+        self._too_long: str | None = None
         self.events: deque[RawEvent] = deque()
         self.finished = False
 
@@ -293,10 +298,22 @@ class _TailFile:
         return self.path
 
     def _take_lines(self, data: bytes) -> None:
+        """Split one chunk of a sealed file into lines and decode them."""
         path = self._current_path()
-        lines, self.rest = split_record_chunk(self.rest, data, self.max_record_bytes, path)
-        for line in lines:
-            self.line_number += 1
+        try:
+            lines, self.rest = split_record_chunk(self.rest, data, self.max_record_bytes, path)
+        except RecordTooLong as exc:
+            self._too_long = str(exc)
+            raise
+        self._lines.extend(lines)
+        self._decode_lines()
+
+    def _decode_lines(self) -> None:
+        """Decode waiting sealed lines; a damaged one stays first and raises again next time."""
+        path = self._current_path()
+        while self._lines:
+            line = self._lines[0]
+            line_number = self.line_number + 1
             if line:
                 self.events.append(
                     _decode_record(
@@ -304,9 +321,11 @@ class _TailFile:
                         stream=self.fid.stream,
                         key=self.fid.key,
                         path=path,
-                        line_number=self.line_number,
+                        line_number=line_number,
                     )
                 )
+            self._lines.popleft()
+            self.line_number = line_number
 
     def close(self) -> None:
         """Close any open file descriptor or zstd streaming reader."""
@@ -346,6 +365,9 @@ class _TailFile:
                 end = value
 
         if self.state == SEALED:
+            if self._too_long is not None:
+                raise RecordTooLong(self._too_long)
+            self._decode_lines()
             budget = max_bytes
             while self._zst_reader is not None and (budget > 0 or not self.events):
                 step = min(_CHUNK, budget) if budget > 0 else _CHUNK
@@ -467,6 +489,7 @@ class TailReader:
         self.cur_hour = (day_str(self.start_ms), hour_str(self.start_ms))
         self._files: dict[RawFileId, _TailFile] = {}
         self._done: set[RawFileId] = set()
+        self._error: Exception | None = None
         self.last_seq: int | None = None
         self.last_t: int | None = None
         self.horizon: int | None = None
@@ -521,7 +544,15 @@ class TailReader:
                         self._files[fid] = _TailFile(self.raw_dir, fid, self.max_record_bytes)
 
     def poll(self, max_events: int = 100_000) -> list[RawEvent]:
-        """Return up to ``max_events`` newly durable events in global ``seq`` order."""
+        """Return up to ``max_events`` newly durable events in global ``seq`` order.
+
+        A damaged record raises ``DamagedRecord``, and a record over the size limit
+        ``RecordTooLong``, on this and every later call, in closed and sealed files alike.
+        Events read before the error are returned first.
+        """
+        if self._error is not None:
+            error, self._error = self._error, None
+            raise error
         marker = read_marker(self.marker_path)  # read horizon BEFORE scanning files
         horizon = marker.get("seq")
         if isinstance(horizon, bool) or not isinstance(horizon, int):
@@ -557,7 +588,14 @@ class TailReader:
             if ev.t >= self.start_ms:
                 out.append(ev)
             if not tf.events:
-                tf.fill(self.fill_bytes, horizon, file_ends if fid.hour_key == horizon_hour else None)
+                try:
+                    tf.fill(self.fill_bytes, horizon, file_ends if fid.hour_key == horizon_hour else None)
+                except Exception as exc:
+                    if not out:
+                        raise
+                    # Return the events already taken; the error comes with the next call.
+                    self._error = exc
+                    break
             if tf.events:
                 heapq.heappush(heap, (tf.events[0].seq, idx, fid))
         for fid, tf in list(self._files.items()):
