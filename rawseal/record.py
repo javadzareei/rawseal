@@ -76,11 +76,33 @@ def check_record_size(size: int, limit: int, source: object) -> None:
 
 
 def split_record_chunk(
-    rest: bytes, chunk: bytes, limit: int, source: object,
-) -> tuple[list[bytes], bytes]:
-    """Split one bounded read and reject complete or pending oversized records."""
-    lines = (rest + chunk).split(b"\n")
-    pending = lines.pop()
+    rest: bytes | bytearray, chunk: bytes, limit: int, source: object,
+) -> tuple[list[bytes], bytearray]:
+    """Split one bounded read and reject complete or pending oversized records.
+
+    ``rest`` is the pending tail returned by the previous call (or ``b""`` at the
+    start); by construction it contains no ``b"\\n"``, because every complete line
+    was already split off. The pending tail is kept as a ``bytearray`` that only
+    grows by ``len(chunk)`` per call, so reading one very long line costs time
+    linear in its length instead of copying it again for every chunk.
+    """
+    pending = rest if isinstance(rest, bytearray) else bytearray(rest)
+    lines: list[bytes] = []
+    start = 0
+    while True:
+        nl = chunk.find(b"\n", start)
+        if nl == -1:
+            break
+        if start == 0:
+            lines.append(bytes(pending) + chunk[:nl])
+            pending.clear()
+        else:
+            lines.append(chunk[start:nl])
+        start = nl + 1
+    if start:
+        pending = bytearray(chunk[start:])
+    else:
+        pending += chunk
     check_record_size(len(pending), limit, source)
     for line in lines:
         check_record_size(len(line), limit, source)

@@ -35,3 +35,38 @@ def test_record_limit_spans_chunks(limit: int, terminated: bool) -> None:
     assert split_record_chunk(prefix, b"\n", limit, "test") == ([prefix], b"")
     with pytest.raises(RecordTooLong):
         split_record_chunk(prefix, b"x\n" if terminated else b"x", limit, "test")
+
+
+def test_line_spanning_many_chunks_is_linear_and_exact() -> None:
+    # A line close to the limit that arrives in many chunks must survive
+    # chunking byte for byte.
+    line = b"x" * (16 * 1024 * 1024 - 1)
+    data = line + b"\n"
+    size = 64 * 1024
+    lines = []
+    pending: bytes | bytearray = b""
+    for i in range(0, len(data), size):
+        complete, pending = split_record_chunk(pending, data[i:i + size], 16 * 1024 * 1024, "test")
+        lines.extend(complete)
+    assert lines == [line] and pending == b""
+
+
+def test_chunk_ending_exactly_at_line_end() -> None:
+    lines, pending = split_record_chunk(b"", b"abc\n", 1024, "test")
+    assert lines == [b"abc"] and pending == b""
+    lines, pending = split_record_chunk(pending, b"def\n", 1024, "test")
+    assert lines == [b"def"] and pending == b""
+
+
+def test_several_lines_in_one_chunk() -> None:
+    lines, pending = split_record_chunk(b"pre", b"a\nbb\nccc\ndd", 1024, "test")
+    assert lines == [b"prea", b"bb", b"ccc"]
+    assert pending == b"dd"
+
+
+def test_pending_returned_is_reusable_and_mutable() -> None:
+    _, pending = split_record_chunk(b"", b"tail", 1024, "test")
+    assert pending == b"tail"
+    pending += b" more"
+    lines, pending = split_record_chunk(pending, b"!\nnext\n", 1024, "test")
+    assert lines == [b"tail more!", b"next"] and pending == b""
