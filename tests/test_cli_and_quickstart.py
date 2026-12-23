@@ -31,7 +31,7 @@ def test_cli_version_and_help() -> None:
 
     proc_help = _run_cmd([sys.executable, "-m", "rawseal", "--help"])
     assert proc_help.returncode == 0
-    for subcmd in ("seal", "manifest", "verify", "cat", "tail"):
+    for subcmd in ("seal", "manifest", "verify", "cat", "tail", "check"):
         assert subcmd in proc_help.stdout
 
 

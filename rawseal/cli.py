@@ -6,6 +6,7 @@ Subcommands:
 * ``rawseal verify``: verify manifest hash chain and sealed file digests.
 * ``rawseal cat``: stream events in global ``seq`` order for a time window or day.
 * ``rawseal tail``: read durable events up to ``state/flushed.json`` (optionally following).
+* ``rawseal check``: look for gaps, damage and thin files in JSON Lines files of other recorders.
 """
 
 from __future__ import annotations
@@ -16,11 +17,14 @@ import math
 import os
 import sys
 import time
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Iterable, Sequence
+from decimal import Decimal, DecimalException
 from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .check import NS_PER_UNIT, TIME_UNITS, FileReport, check_files, iso_ns
 from .fsutil import InstanceLocked
 from .manifest import (
     DEFAULT_RESTART_EVENT,
@@ -440,6 +444,119 @@ def _cmd_tail(args: argparse.Namespace) -> int:
     return 0
 
 
+def _seconds_arg(text: str) -> int:
+    """Parse seconds with optional decimals into whole nanoseconds."""
+    try:
+        value = Decimal(text) * NS_PER_UNIT["s"]
+        if 0 <= value <= Decimal(10) ** 20:
+            return int(value)
+    except DecimalException:
+        pass
+    raise argparse.ArgumentTypeError("must be a number of seconds, 0 or more")
+
+
+def _check_lines(report: FileReport) -> list[str]:
+    """Describe one checked file: a line for each listed problem, or one line without problems."""
+    out = []
+    for problem in report.problems:
+        where = "" if problem.line is None else f"line {problem.line:,}: "
+        out.append(where + problem.message)
+    listed = Counter(problem.kind for problem in report.problems)
+    for kind, count in report.counts.items():
+        if count > listed[kind]:
+            out.append(f"{count - listed[kind]:,} more of the kind {kind}")
+    if not out:
+        span = ""
+        if report.earliest_ns is not None and report.latest_ns is not None:
+            first, last = iso_ns(report.earliest_ns), iso_ns(report.latest_ns)
+            span = f", {first} to {last[11:] if last[:11] == first[:11] else last}"
+        out.append(f"{report.lines:,} lines{span}, ok" if report.lines else "empty, nothing to check")
+    path = str(report.path).encode("utf-8", "backslashreplace").decode("utf-8")
+    return [f"{path}: {line}" for line in out]
+
+
+def _count(number: int, what: str) -> str:
+    return f"{number:,} {what}{'' if number == 1 else 's'}"
+
+
+def _check_json(report: FileReport) -> dict[str, Any]:
+    return {
+        "path": str(report.path),
+        "lines": report.lines,
+        "earliest": None if report.earliest_ns is None else iso_ns(report.earliest_ns),
+        "latest": None if report.latest_ns is None else iso_ns(report.latest_ns),
+        "problem_counts": dict(report.counts),
+        "problems": [
+            {"kind": problem.kind, "line": problem.line, "message": problem.message}
+            for problem in report.problems
+        ],
+    }
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    if "" in (args.seq_field, args.time_field):
+        print("error: --seq-field and --time-field must not be empty", file=sys.stderr)
+        return 2
+    if args.time_field is None and (args.time_unit is not None or args.max_back is not None):
+        print("error: --time-unit and --max-back need --time-field", file=sys.stderr)
+        return 2
+    if args.baseline_files is not None and args.min_volume_ratio is None:
+        print("error: --baseline-files needs --min-volume-ratio", file=sys.stderr)
+        return 2
+    reports = check_files(
+        [Path(name) for name in args.files],
+        seq_field=args.seq_field,
+        time_field=args.time_field,
+        time_unit=args.time_unit or "ms",
+        max_back_ns=args.max_back or 0,
+        min_volume_ratio=args.min_volume_ratio,
+        baseline_files=7 if args.baseline_files is None else args.baseline_files,
+        per_file=args.per_file,
+        max_problems=args.max_problems,
+        max_record_bytes=args.max_record_bytes,
+    )
+    try:
+        return _print_check(reports, [f for f in (args.seq_field, args.time_field) if f], as_json=args.json)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except BrokenPipeError:
+        _handle_broken_pipe()
+        return 1  # nobody saw the whole result, so do not report success
+
+
+def _print_check(reports: Iterable[FileReport], fields: list[str], *, as_json: bool) -> int:
+    """Print each report when its file is done, then the totals, and return the exit code."""
+    done: list[dict[str, Any]] = []
+    totals: Counter[str] = Counter()
+    found: set[str] = set()
+    for report in reports:
+        totals["files"] += 1
+        totals["lines"] += report.lines
+        totals["problems"] += report.problem_count
+        totals["unreadable"] += report.counts["unreadable"]
+        found |= report.fields_found
+        if as_json:
+            done.append(_check_json(report))
+        else:
+            print("\n".join(_check_lines(report)), flush=True)
+    missing = [repr(name) for name in fields if name not in found]
+    error = None
+    if not totals["lines"] and totals["problems"] == totals["unreadable"]:
+        error = "nothing was checked: no file could be read, or all are empty"
+    elif totals["lines"] and missing:
+        error = f"no line has the field {' or '.join(missing)}"
+    if as_json:
+        result = {"ok": not totals["problems"] and error is None, "error": error, "files": done}
+        print(json.dumps(result, indent=2), flush=True)
+    else:
+        print(f"{_count(totals['problems'], 'problem')} in {_count(totals['files'], 'file')}", flush=True)
+    if error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    return 1 if totals["problems"] else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build and return the top-level ``rawseal`` CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -607,7 +724,49 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_tail.set_defaults(func=_cmd_tail)
 
-    for command in (p_seal, p_man, p_cat, p_tail):
+    # check
+    p_check = sub.add_parser(
+        "check", help="Check JSON Lines files of any recorder for gaps, damage and thin files.",
+        description=(
+            "Read JSON Lines files that any program wrote (plain, gzip or Zstandard) and report lines that "
+            "are not JSON, a cut-off end, and the checks chosen below. Writes nothing. Exit code 0: no "
+            "problems, 1: problems, 2: nothing could be checked."
+        ),
+    )
+    p_check.add_argument("files", nargs="+", metavar="FILE", help="Files in time order, such as one per day")
+    p_check.add_argument(
+        "--seq-field", metavar="NAME",
+        help="Whole number that grows by one per line: report missing, repeated and decreasing numbers "
+        "(use dots for nested fields: data.u)",
+    )
+    p_check.add_argument("--time-field", metavar="NAME", help="Time of a line: report time that goes back")
+    p_check.add_argument(
+        "--time-unit", choices=TIME_UNITS, help="Unit of --time-field since 1970, or iso (default: ms)"
+    )
+    p_check.add_argument(
+        "--max-back", type=_seconds_arg, metavar="SECONDS",
+        help="Accept time that goes back by at most this much (default: 0)",
+    )
+    p_check.add_argument(
+        "--min-volume-ratio", type=float, metavar="R",
+        help="Report a file with fewer than R x the median lines of the files before it (for example 0.5)",
+    )
+    p_check.add_argument(
+        "--baseline-files", type=int, metavar="N",
+        help="Number of earlier files used as the baseline for --min-volume-ratio (default: 7)",
+    )
+    p_check.add_argument(
+        "--per-file", action="store_true",
+        help="Start numbers and times again in each file, for files that do not continue each other",
+    )
+    p_check.add_argument(
+        "--max-problems", type=int, default=10, metavar="N",
+        help="List at most N problems of each kind per file; all are counted (default: 10)",
+    )
+    p_check.add_argument("--json", action="store_true", help="Output the result as JSON")
+    p_check.set_defaults(func=_cmd_check)
+
+    for command in (p_seal, p_man, p_cat, p_tail, p_check):
         command.add_argument(
             "--max-record-bytes", type=int, default=DEFAULT_MAX_RECORD_BYTES,
             help=f"Maximum JSON record bytes excluding newline (default: {DEFAULT_MAX_RECORD_BYTES})",
