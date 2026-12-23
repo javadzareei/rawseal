@@ -18,6 +18,7 @@ Maintainer: [@javadzareei](https://github.com/javadzareei)
   - [#32](https://github.com/javadzareei/rawseal/pull/32) build: ship the PEP 561 typing marker
 - [@LetMeSleep8h](https://github.com/LetMeSleep8h)
   - [#33](https://github.com/javadzareei/rawseal/pull/33) Take the raw byte count from the open file when sealing
+  - [#34](https://github.com/javadzareei/rawseal/pull/34) Report the record limit separately from decompression errors
 - [@Kadafimuamar](https://github.com/Kadafimuamar)
   - [#35](https://github.com/javadzareei/rawseal/pull/35) Reject non-ASCII-digit timestamps and parse times with integer arithmetic
 - [@bytevion-com](https://github.com/bytevion-com)
@@ -39,3 +40,8 @@ Maintainer: [@javadzareei](https://github.com/javadzareei)
   - [#71](https://github.com/javadzareei/rawseal/pull/71) Reject compression levels that zstd would silently clamp
 - [@M4aXim](https://github.com/M4aXim)
   - [#30](https://github.com/javadzareei/rawseal/pull/30) Count blank lines in open part files
+- [@mdabydeen](https://github.com/mdabydeen)
+  - [#86](https://github.com/javadzareei/rawseal/pull/86) Report damaged hour files and records without tracebacks
+  - [#73](https://github.com/javadzareei/rawseal/pull/73) Remove stale manifest temp files before publishing
+- [@kukirin-ui](https://github.com/kukirin-ui)
+  - [#78](https://github.com/javadzareei/rawseal/pull/78) ci: move GitHub Actions off deprecated Node.js 20

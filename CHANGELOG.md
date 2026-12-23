@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.5.0 (2026-12-23)
+
+The new command `rawseal check` finds missing data in recordings that any program wrote, without a rawseal store. The archive format is the same as in 0.4.0, and nothing has to be changed when you upgrade.
+
+- New command `rawseal check` finds gaps, damage and thin files in JSON Lines files of any recorder (plain, gzip or Zstandard), without a rawseal store.
+- `rawseal cat` and `rawseal tail` now report damaged records and missing final newlines as one `error:` line that names the file, and the line of a damaged record, and exit 1 without a traceback. In Python, `TailReader` raises `DamagedRecord` for a damaged record, and the new `DamagedFile` stands for a file that ends without a newline or disagrees with its `seal.json`. Both are `ValueError`s, as before.
+- After a crash while an hour was being closed, the leftover name of an hour that was sealed in the meantime is removed instead of being renamed to `.orphan`.
+- Temp files left by a crashed manifest write are removed at the next publish.
+- A manifest reports a record over the size limit as such, not as a decompression error.
+
 ## 0.4.0 (2026-12-22)
 
 Restarts after a crash or a power cut are safer, and daily manifests show gaps they used to hide. After a crash in the middle of a flush, lines that no flush confirmed are now cut by default; pass `unflushed="keep"` to keep them.
