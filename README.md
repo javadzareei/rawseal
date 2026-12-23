@@ -7,6 +7,10 @@
 
 **Record raw event streams on one machine. If the process or the power dies, you lose nothing that was flushed, and you can prove the archive is intact.**
 
+![Terminal recording: rawseal records, seals and verifies a store, then names the one file whose byte was changed and exits 1](https://raw.githubusercontent.com/javadzareei/rawseal/main/docs/demo/quickstart.gif)
+
+<sub>A real run of the offline quick start on the repository's synthetic example data. To redraw it after a change, run `vhs docs/demo/quickstart.tape` from the repository root ([VHS](https://github.com/charmbracelet/vhs)).</sub>
+
 Market data, telemetry and sensor feeds are only worth keeping if every line is there and unchanged. `rawseal` appends JSON lines with strictly increasing sequence numbers, cuts off a half-written line after a crash, seals finished hours into Zstandard files that are checked by decompressing them, and links each day's manifest to the one before it by hash. One command tells you whether anything is missing or was changed. Here it is after one bit was flipped in one sealed file:
 
 ```console
