@@ -1,6 +1,7 @@
 # Fails when a new commit message, or a pull request's title or body, carries
 # an AI co-author trailer, an AI session or task link, a "Generated with"
-# footer or an internal id. Commits already on main are not re-checked.
+# footer or an internal id. Merge commits are checked too; commits already on
+# main are not re-checked, and a range that git cannot read fails the job.
 # AI use is disclosed once, in the README's AI-use section.
 #
 # Pull request text is passed through environment variables, never spliced
@@ -57,24 +58,30 @@ jobs:
             if [ -n "$hits" ]; then
               echo "::error::Forbidden line(s) in $1"
               printf '%s\n' "$hits" \
-                | sed -E 's/(session|cse|cmsg|chan|trig|toolu)_([A-Za-z0-9]{0,8})[A-Za-z0-9]*/\1_\2.../g' \
+                | sed -E -e 's/(session|cse|cmsg|chan|trig|toolu)_([A-Za-z0-9]{0,8})[A-Za-z0-9]*/\1_\2.../g' \
+                    -e 's#((claude\.ai/(chat|project)|chatgpt\.com/(codex/tasks|c)|aistudio\.google\.com/(app/)?prompts)/)([A-Za-z0-9_-]{0,8})[A-Za-z0-9_-]*#\1\6...#g' \
                 | sed 's/^/  /'
               status=1
             fi
           }
 
           if [ "$EVENT" = "pull_request" ]; then
-            range="$PR_BASE..$PR_HEAD"
+            range=("$PR_BASE..$PR_HEAD")
             check "the pull request title" <<<"$PR_TITLE"
             check "the pull request body" <<<"$PR_BODY"
           elif [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-            range="-1 $AFTER"   # new branch: check the pushed tip only
+            range=(-1 "$AFTER")   # new branch: check the pushed tip only
           else
-            range="$BEFORE..$AFTER"
+            range=("$BEFORE..$AFTER")
           fi
 
-          # $range is unquoted on purpose: it may hold "-1 <sha>".
-          for sha in $(git rev-list --no-merges $range); do
+          # Merge commits are checked too. A range that git cannot read fails
+          # the job, so nothing passes unchecked.
+          if ! commits=$(git rev-list "${range[@]}" --); then
+            echo "::error::Cannot read the range ${range[*]}, nothing was checked."
+            exit 2
+          fi
+          for sha in $commits; do
             check "commit ${sha:0:8}" < <(git log -1 --format=%B "$sha")
           done
 
