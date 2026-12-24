@@ -195,7 +195,37 @@ def damage(manifests: Path, day: str, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
-@pytest.mark.parametrize("content", ["", '{"version": 1, "to', "[]", "null", "{}", '{"totals": 7}'])
+DAMAGED = [
+    "", '{"version": 1, "to', "[]", "null", "{}", '{"totals": 7}', '{"totals": {}}',
+    '{"totals": {"last_seq": "5"}}', '{"totals": {"last_seq": true}}',
+]
+
+
+@pytest.mark.parametrize("content", DAMAGED)
+def test_damaged_manifest_directly_before_the_day_is_reported(tmp_path: Path, content: str) -> None:
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1)
+    build_manifest(raw, manifests, DAY1, after(DAY1))
+    record(tmp_path, DAY2)
+    damage(manifests, DAY1, content)
+    completeness = build_manifest(raw, manifests, DAY2, after(DAY2), write=False)["completeness"]
+    assert not completeness["complete"]
+    [problem] = completeness["problems"]
+    assert problem.startswith(f"{DAY1}: ")
+
+
+def test_older_manifest_that_may_not_be_read_is_reported(tmp_path: Path) -> None:
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1)
+    build_manifest(raw, manifests, DAY1, after(DAY1))
+    build_manifest(raw, manifests, DAY2, after(DAY2))
+    (manifests / f"{DAY1}.json").unlink()
+    (manifests / f"{DAY1}.json").mkdir()  # an OSError also for root
+    [problem] = build_manifest(raw, manifests, DAY3, after(DAY3), write=False)["completeness"]["problems"]
+    assert problem.startswith(f"{DAY1}: earlier manifest is damaged")
+
+
+@pytest.mark.parametrize("content", DAMAGED)
 def test_damaged_manifest_behind_an_empty_day_is_reported(tmp_path: Path, content: str) -> None:
     """The only day with a sequence cannot be read, so there is nothing to compare with."""
     raw, manifests = tmp_path / "raw", tmp_path / "manifests"
