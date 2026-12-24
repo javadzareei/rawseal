@@ -12,7 +12,6 @@ Last reviewed: 2026-12-24. This section lists the open issues and pull requests 
 Pull requests under review or being revised:
 
 - [#91](https://github.com/javadzareei/rawseal/pull/91) Bump the github-actions group with 2 updates
-- [#103](https://github.com/javadzareei/rawseal/pull/103) Report a cut-off sealed file and return every good record before damage
 
 ### Known problems
 
