@@ -85,7 +85,7 @@ def test_listings_match_a_plain_walk(tmp_path: Path, seed: int) -> None:
         for n_days in (0, 1, 2, 99):
             days = sorted({f[0].day for f in wanted})[-n_days:] if n_days else []
             newest = [f for f in wanted if f[0].day in days]
-            assert newest_files(tmp_path, n_days, states=states) == newest
+            assert newest_files(tmp_path, n_days, states=iter(states)) == newest
 
     chosen = [f for f in everything if f[0].key in ("A", ALL) and f[0].day == DAYS[1]]
     assert list_files(tmp_path, days=[DAYS[1]], keys=["A"], include_all_key=True) == chosen
@@ -151,3 +151,21 @@ def test_recovery_passes_over_newer_days_without_closed_files(tmp_path: Path) ->
         (folder / name).write_text(json.dumps(record) + "\n", encoding="utf-8")
     (tmp_path / "ticks" / "A" / "2026-01-06").mkdir()
     assert recover_parts(tmp_path, day_start_ms("2026-01-05")).max_seq == 7
+
+
+def test_the_streams_filter_reaches_every_scan(tmp_path: Path) -> None:
+    """Files of another stream are neither recovered, sealed nor counted as pending."""
+    now = day_start_ms("2026-01-03")
+    for stream, seq in (("ticks", 5), ("other", 90)):
+        folder = tmp_path / stream / "A" / "2026-01-01"
+        folder.mkdir(parents=True)
+        record = {"seq": seq, "t": day_start_ms("2026-01-01"), "stream": stream, "key": "A", "payload": {}}
+        (folder / "00.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert recover_parts(tmp_path, now, streams=["ticks"]).max_seq == 5
+    report = seal_pending(tmp_path, streams=["ticks"])
+    assert report.sealed == ["raw/ticks/A/2026-01-01/00.jsonl.zst"] and not report.errors
+    assert status_dict(report, tmp_path, now, {}, streams=["ticks"])["pending"] == 0
+    assert status_dict(report, tmp_path, now, {})["pending"] == 1
+    for scan in (list_files, newest_files, unfinished_files, days_present):
+        with pytest.raises(ValueError, match="invalid stream name"):
+            scan(tmp_path, *([2] if scan is newest_files else []), streams=["../ticks"])

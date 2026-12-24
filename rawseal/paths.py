@@ -311,6 +311,7 @@ def newest_files(
 
     Older days are not opened, so the time does not grow with the files of the whole history.
     """
+    states = None if states is None else set(states)
     by_day: dict[str, list[_DayDir]] = {}
     for day_dir in _day_dirs(raw_dir, streams):
         by_day.setdefault(day_dir.day, []).append(day_dir)
