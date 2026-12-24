@@ -288,6 +288,23 @@ class _TailFile:
                 continue
         return False
 
+    def _reopen_sealed(self) -> None:
+        """Open the sealed file again after a failed read and skip the content already taken."""
+        path = self._current_path()
+        self._zst_fh = open(path, "rb")  # noqa: SIM115
+        reader = SealedReader(self._zst_fh, path)
+        left = self.offset
+        try:
+            while left:
+                chunk = reader.read(min(left, _CHUNK))
+                if not chunk:
+                    raise DamagedFile(f"{path}: the file is shorter than before")
+                left -= len(chunk)
+        except BaseException:
+            self.close()
+            raise
+        self._zst_reader = reader
+
     def _current_path(self) -> Path:
         assert self.path is not None
         return self.path
@@ -352,6 +369,10 @@ class _TailFile:
                 self.fill(max_bytes, horizon, file_ends)
             except Exception as exc:
                 self.error = exc
+                if self.state == SEALED and isinstance(exc, OSError):
+                    # Not damage: the disk or the network may answer again. The zstd stream
+                    # cannot go on after it, so the next fill opens the file again.
+                    self.close()
         return None if self.events else self.error
 
     def fill(
@@ -381,6 +402,8 @@ class _TailFile:
             if self._too_long is not None:
                 raise RecordTooLong(self._too_long)
             self._decode_lines()
+            if self._zst_reader is None:
+                self._reopen_sealed()
             budget = max_bytes
             while self._zst_reader is not None and (budget > 0 or not self.events):
                 step = min(_CHUNK, budget) if budget > 0 else _CHUNK

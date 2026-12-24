@@ -123,7 +123,8 @@ class SealedReader:
             except Exception as exc:
                 self._error = exc
         if self._error is not None and size and not self._ready:
-            raise self._error
+            # Without this, the traceback of the one stored error would grow with every call.
+            raise self._error.with_traceback(None)
         data = bytes(self._ready[:size])
         del self._ready[:size]
         return data
