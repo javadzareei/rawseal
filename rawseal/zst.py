@@ -9,7 +9,13 @@ than 128 MiB of memory to read back.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
 import zstandard as zstd
+
+from .record import DamagedFile
 
 DEFAULT_LEVEL = 19
 MIN_LEVEL = -131072  # zstd's fastest negative level
@@ -18,6 +24,9 @@ DEFAULT_WINDOW_LOG = 27
 MIN_WINDOW_LOG = 10
 MAX_WINDOW_LOG = 27
 MAX_WINDOW_SIZE = 1 << MAX_WINDOW_LOG
+_READ_BYTES = 1 << 20
+# Zstandard can turn 4 bytes into 128 KiB, so 256 bytes of input give at most 8 MiB at a time.
+_INPUT_BYTES = 256
 
 
 def check_level(level: int) -> int:
@@ -59,3 +68,62 @@ def seal_compressor(
 def decompressor(max_window_size: int = MAX_WINDOW_SIZE) -> zstd.ZstdDecompressor:
     """Create a zstd decompressor that refuses frames needing more than a 128 MiB window."""
     return zstd.ZstdDecompressor(max_window_size=max_window_size)
+
+
+class CutOff(Exception):
+    """The compressed data ends in the middle of a frame."""
+
+
+def frame_chunks(fh: Any) -> Iterator[bytes]:
+    """Yield the content of every frame in ``fh``; raise ``CutOff`` at the end if the last one is not whole.
+
+    ``stream_reader`` ends quietly in the middle of a frame, as if the content ended there.
+    """
+    factory = decompressor()
+    frame = None
+    whole = False
+    while block := fh.read(_READ_BYTES):
+        view = memoryview(block)
+        for start in range(0, len(block), _INPUT_BYTES):
+            data: Any = view[start : start + _INPUT_BYTES]
+            while data:
+                if frame is None:
+                    frame = factory.decompressobj()
+                if chunk := frame.decompress(data):
+                    yield chunk
+                whole = frame.eof
+                data = frame.unused_data if whole else b""
+                if whole:
+                    frame = None
+    if not whole:
+        raise CutOff
+
+
+class SealedReader:
+    """Read the content of a sealed file, with an error if the file is cut off.
+
+    An error comes after the content before it, and again on every later ``read``.
+    """
+
+    def __init__(self, fh: Any, path: Path) -> None:
+        self._chunks = frame_chunks(fh)
+        self._path = path
+        self._ready = bytearray()
+        self._error: Exception | None = None
+
+    def read(self, size: int) -> bytes:
+        """Return ``size`` bytes, fewer before the end or an error, and none at the end."""
+        while len(self._ready) < size and self._error is None:
+            try:
+                self._ready += next(self._chunks)
+            except StopIteration:
+                break
+            except CutOff:
+                self._error = DamagedFile(f"{self._path}: the compressed file is cut off")
+            except Exception as exc:
+                self._error = exc
+        if self._error is not None and size and not self._ready:
+            raise self._error
+        data = bytes(self._ready[:size])
+        del self._ready[:size]
+        return data

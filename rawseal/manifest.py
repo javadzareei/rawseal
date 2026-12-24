@@ -45,13 +45,14 @@ from .paths import (
 )
 from .record import (
     DEFAULT_MAX_RECORD_BYTES,
+    DamagedFile,
     RecordTooLong,
     parse_record_line,
     split_record_chunk,
     validate_record_limit,
 )
 from .timeutil import DAY_MS, Clock, day_start_ms, is_valid_day, validate_day
-from .zst import decompressor
+from .zst import SealedReader
 
 MANIFEST_VERSION = 1
 DEFAULT_RESTART_EVENT = "writer_start"
@@ -154,7 +155,7 @@ def _scan(
     line_num = 0
     try:
         with open(path, "rb") as fh:
-            reader = decompressor().stream_reader(fh, read_across_frames=True)
+            reader = SealedReader(fh, path)
             while True:
                 chunk = reader.read(_SCAN_CHUNK)
                 if not chunk:
@@ -180,7 +181,7 @@ def _scan(
                     yield seq_val, t_val, fid, restart_fn(fid, line, obj)
             if rest:
                 problems.append(f"{fid.rel_sealed()}: sealed file does not end with a newline")
-    except RecordTooLong as exc:
+    except (DamagedFile, RecordTooLong) as exc:
         problems.append(str(exc))
     except Exception as exc:
         problems.append(f"{fid.rel_sealed()}: decompression failed: {type(exc).__name__}: {exc}")

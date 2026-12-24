@@ -25,14 +25,12 @@ import zstandard as zstd
 
 from .record import DEFAULT_MAX_RECORD_BYTES, RecordTooLong, check_record_size, validate_record_limit
 from .timeutil import EPOCH
-from .zst import decompressor
+from .zst import CutOff, frame_chunks
 
 NS_PER_UNIT = {"s": 1_000_000_000, "ms": 1_000_000, "us": 1_000, "ns": 1}
 TIME_UNITS = (*NS_PER_UNIT, "iso")
 
 _READ_BYTES = 1 << 20
-# Zstandard can turn 4 bytes into 128 KiB, so 256 bytes of input give at most 8 MiB at a time.
-_ZSTD_INPUT_BYTES = 256
 _GZIP_MAGIC = b"\x1f\x8b"
 _ZSTD_MAGICS = (b"\x28\xb5\x2f\xfd", *(bytes([n, 0x2A, 0x4D, 0x18]) for n in range(0x50, 0x60)))
 _BOM = b"\xef\xbb\xbf"
@@ -40,10 +38,6 @@ _WHOLE = re.compile(r"-?[0-9]{1,100}", re.ASCII)
 _DECIMAL = re.compile(r"-?[0-9]{1,100}(\.[0-9]{1,100})?([eE][+-]?[0-9]{1,3})?", re.ASCII)
 _MIN_NS = (dt.datetime(1, 1, 2, tzinfo=dt.UTC) - EPOCH).days * 86_400 * NS_PER_UNIT["s"]
 _MAX_NS = (dt.datetime(9999, 12, 31, tzinfo=dt.UTC) - EPOCH).days * 86_400 * NS_PER_UNIT["s"]
-
-
-class _CutOff(Exception):
-    """Compressed data ended before its end marker."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +158,7 @@ class _FileChecker:
                     self.number += 1
                     self.check(line.removeprefix(_BOM) if self.number == 1 else line, ended)
                 report.complete = True
-        except _CutOff:
+        except CutOff:
             self.add("cut-off", None, f"the compressed data is cut off after line {self.number:,}")
         except (zlib.error, zstd.ZstdError, gzip.BadGzipFile) as exc:
             self.add("damaged", None, f"the compressed data is damaged after line {self.number:,} ({exc})")
@@ -349,7 +343,7 @@ def _chunks(fh: BinaryIO) -> Iterator[bytes]:
     if start.startswith(_GZIP_MAGIC):
         return _gzip_chunks(fh)
     if start in _ZSTD_MAGICS:
-        return _zstd_chunks(fh)
+        return frame_chunks(fh)
     return iter(lambda: fh.read(_READ_BYTES), b"")
 
 
@@ -360,21 +354,4 @@ def _gzip_chunks(fh: BinaryIO) -> Iterator[bytes]:
             while chunk := reader.read1(_READ_BYTES):
                 yield chunk
         except EOFError:
-            raise _CutOff from None
-
-
-def _zstd_chunks(fh: BinaryIO) -> Iterator[bytes]:
-    # A stream_reader ends quietly in the middle of a frame, so follow the frames here.
-    factory = decompressor()
-    frame = None
-    while data := fh.read(_ZSTD_INPUT_BYTES):
-        while data:
-            if frame is None:
-                frame = factory.decompressobj()
-            if chunk := frame.decompress(data):
-                yield chunk
-            data = frame.unused_data if frame.eof else b""
-            if frame.eof:
-                frame = None
-    if frame is not None:
-        raise _CutOff
+            raise CutOff from None

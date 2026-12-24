@@ -51,9 +51,9 @@ from .timeutil import Clock, day_start_ms
 from .zst import (
     DEFAULT_LEVEL,
     DEFAULT_WINDOW_LOG,
+    SealedReader,
     check_level,
     check_window_log,
-    decompressor,
     seal_compressor,
 )
 
@@ -183,7 +183,7 @@ def seal_file(
             zst_hasher = _HashingReader(dst)
             verify_digest = hashlib.sha256()
             verify_size = 0
-            reader = decompressor().stream_reader(zst_hasher, read_across_frames=True, closefd=False)
+            reader = SealedReader(zst_hasher, tmp)
             while True:
                 chunk = reader.read(_CHUNK)
                 if not chunk:
@@ -554,7 +554,7 @@ def adopt_sealed(
     first_seq = first_t = last_seq = last_t = None
     with os.fdopen(fd, "rb") as fh:
         hasher = _HashingReader(fh)
-        reader = decompressor().stream_reader(hasher, read_across_frames=True, closefd=False)
+        reader = SealedReader(hasher, sealed)
         while True:
             chunk = reader.read(_CHUNK)
             if not chunk:
