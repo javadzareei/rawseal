@@ -289,6 +289,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         else:
             checked_days = existing_days
     if not args.chain_only and not args.day:
+        if args.state_dir and not state_dir.is_dir():
+            coverage_problems.append(f"state directory does not exist: {state_dir}")
         coverage_problems.extend(verify_state(raw_dir, state_dir))
 
     all_problems = chain_problems + file_problems

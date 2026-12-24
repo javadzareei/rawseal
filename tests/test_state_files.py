@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from functools import partial
 from pathlib import Path
@@ -92,6 +93,31 @@ def test_a_crash_is_not_a_problem(tmp_path: Path, clock: FakeClock) -> None:
     assert problems(tmp_path) == []
     (tmp_path / "raw" / ".crash_gaps.json").unlink()
     assert len(problems(tmp_path)) == 1
+
+
+def test_a_restart_after_a_crash_while_verify_reads(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The restarted writer cuts and closes the open file after its size was read."""
+    raw, state = tmp_path / "raw", tmp_path / "state"
+    with RawWriter(raw, state, clock) as writer:
+        writer.append("telemetry", "a", {"n": 0})
+    part = RawFileId(DAY, "00", "telemetry", "a").part_path(raw)
+    with part.open("ab") as fh:  # written by a flush that the crash cut short
+        fh.write(b'{"seq":9,"t":%d,"stream":"telemetry","key":"a","payload":1}\n' % clock.now_ms())
+    clock.advance(HOUR_MS)
+    getsize = os.path.getsize
+
+    def restart_after(path: Path) -> int:
+        size = getsize(path)
+        if Path(path) == part:
+            monkeypatch.setattr(os.path, "getsize", getsize)
+            RawWriter(raw, state, clock).close()
+        return size
+
+    monkeypatch.setattr(os.path, "getsize", restart_after)
+    assert verify_state(raw, state) == []
+    assert not part.exists()
 
 
 @pytest.mark.parametrize("step", ["open", "closed", "sealed"])
@@ -199,6 +225,35 @@ def test_a_state_file_that_cannot_be_read(
     assert found and found[0].startswith(f"/state/{name}: {problem}")
 
 
+@pytest.mark.parametrize("name", ["flushed.json", "seq_hwm", "sealer_status.json"])
+def test_a_state_file_that_may_not_be_read(
+    tmp_path: Path, clock: FakeClock, monkeypatch: pytest.MonkeyPatch, name: str,
+) -> None:
+    write(tmp_path, clock)
+    path = tmp_path / "state" / name
+    path.unlink(missing_ok=True)
+    path.mkdir()
+    assert problems(tmp_path) == [f"/state/{name}: cannot be read (Is a directory)"]
+
+    path.rmdir()
+    path.write_text("7", encoding="utf-8")
+    read_text = Path.read_text
+
+    def refuse(self: Path, *args: str, **kwargs: str) -> str:
+        if self == path:
+            raise PermissionError(13, "Permission denied", str(self))
+        return read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    assert problems(tmp_path) == [f"/state/{name}: cannot be read (Permission denied)"]
+
+
+def test_an_empty_store_starts_at_one(tmp_path: Path, clock: FakeClock) -> None:
+    RawWriter(tmp_path / "raw", tmp_path / "state", clock).close()
+    (tmp_path / "state" / "seq_hwm").touch()
+    assert problems(tmp_path) == []
+
+
 def test_the_command_reports_it_as_incomplete(
     tmp_path: Path, clock: FakeClock, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -217,7 +272,11 @@ def test_the_command_reports_it_as_incomplete(
     assert out.out == "checksums: ok (1 manifest day(s)); completeness: incomplete\n"
     assert out.err.startswith(f"incomplete: {tmp_path / 'state' / 'seq_hwm'}: the next number is 2")
     assert main(command[:-1]) == 0
-    # One day, the chain alone and another state directory are not affected.
+    # One day and the chain alone are not affected, and neither is a copy without state files.
     assert main([*command, "--day", DAY]) == 0
     assert main([*command[:-1], "--chain-only"]) == 0
-    assert main([*command, "--state-dir", str(tmp_path / "elsewhere")]) == 0
+    capsys.readouterr()
+    assert main([*command, "--state-dir", str(tmp_path / "elsewhere")]) == 1
+    assert "incomplete: state directory does not exist" in capsys.readouterr().err
+    shutil.rmtree(tmp_path / "state")
+    assert main(command) == 0

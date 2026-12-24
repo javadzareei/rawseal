@@ -35,6 +35,9 @@ def verify_state(raw_dir: Path, state_dir: Path) -> list[str]:
     and a ``seq_hwm`` that is not above every number in use. A missing file or directory is
     not a problem: a copy of an archive does not need them.
 
+    A ``flushed.json`` from earlier in the hour that is still open is not reported. It looks
+    like the state after a crash, in which the records past the marker are cut on purpose.
+
     It can run next to a writer and a sealer. What the marker confirmed before the archive is
     read must be there, and after that the state files can only be newer.
     """
@@ -43,7 +46,7 @@ def verify_state(raw_dir: Path, state_dir: Path) -> list[str]:
         return []
     problems: list[str] = []
     marker_path = state_dir / MARKER_NAME
-    marker, error = check_marker(marker_path)
+    marker, error = _read_marker(marker_path)
     if error is not None:
         problems.append(f"{marker_path}: {error}")
     elif marker:
@@ -51,7 +54,7 @@ def verify_state(raw_dir: Path, state_dir: Path) -> list[str]:
 
     closed_seq = _newest_seq(raw_dir, (CLOSED, SEAL_META))
     newest = max(closed_seq, _newest_seq(raw_dir, (PART,)))
-    marker, _error = check_marker(marker_path)
+    marker, _error = _read_marker(marker_path)
     seq = _opt_int(marker.get("seq"))
     if seq is not None:
         newest = max(newest, seq)
@@ -68,15 +71,32 @@ def verify_state(raw_dir: Path, state_dir: Path) -> list[str]:
         hwm = int(hwm_path.read_text(encoding="utf-8").strip() or 0)
     except FileNotFoundError:
         pass
-    except (OSError, ValueError):
+    except OSError as exc:
+        problems.append(f"{hwm_path}: {_unreadable(exc)}")
+    except ValueError:
         problems.append(f"{hwm_path}: not a whole number")
     else:
-        if hwm <= newest:
+        if newest and hwm <= newest:
             problems.append(f"{hwm_path}: the next number is {hwm}, but seq {newest} is already in use")
     status_path = state_dir / "sealer_status.json"
-    if os.path.lexists(status_path) and not isinstance(read_json(status_path), dict):
-        problems.append(f"{status_path}: not a JSON object")
+    try:
+        if os.path.lexists(status_path) and not isinstance(read_json(status_path), dict):
+            problems.append(f"{status_path}: not a JSON object")
+    except OSError as exc:
+        problems.append(f"{status_path}: {_unreadable(exc)}")
     return problems
+
+
+def _unreadable(exc: OSError) -> str:
+    return f"cannot be read ({exc.strerror})"
+
+
+def _read_marker(path: Path) -> tuple[dict[str, Any], str | None]:
+    """Like ``check_marker``, also for a file that this user may not read."""
+    try:
+        return check_marker(path)
+    except OSError as exc:
+        return {}, _unreadable(exc)
 
 
 def _not_on_disk(raw_dir: Path, marker: dict[str, Any]) -> Iterator[str]:
@@ -112,19 +132,22 @@ def _confirmed(raw_dir: Path, fid: RawFileId, end: int) -> tuple[int, int]:
     """Return the size of an hour's content and the last ``seq`` in its first ``end`` bytes.
 
     The states are looked up in the order in which a file goes through them, so an hour that
-    is closed or sealed in the meantime is still found.
+    is closed or sealed in the meantime is still found. Size and ``seq`` may come from two
+    states: a writer that restarts after a crash cuts the open file before it closes it.
     """
-    best = (0, 0)
+    size = seq = 0
     for path in (fid.part_path(raw_dir), fid.closed_path(raw_dir)):
         try:
-            size = os.path.getsize(path)
+            found = os.path.getsize(path)
             line = _last_line(path, first_bytes=end)
         except FileNotFoundError:
             continue
-        best = max(best, (size, seq_t(line)[0] if line else 0))
+        size, seq = max(size, found), max(seq, seq_t(line)[0] if line else 0)
     meta = read_json_dict(fid.seal_meta_path(raw_dir))
-    size, seq = _opt_int(meta.get("content_bytes")), _opt_int(meta.get("last_seq"))
-    return max(best, (size or 0, seq or 0))
+    return (
+        max(size, _opt_int(meta.get("content_bytes")) or 0),
+        max(seq, _opt_int(meta.get("last_seq")) or 0),
+    )
 
 
 def _newest_seq(raw_dir: Path, states: tuple[str, ...]) -> int:

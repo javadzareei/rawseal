@@ -214,8 +214,11 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
     Without `--day` and `--chain-only` it also compares the files in `--state-dir` (default
     `<store>/state`) with the archive and lists in `coverage_problems` a file that cannot be read,
     records that `flushed.json` confirms and the archive does not hold, and files that are older
-    than the archive, for example after a restored backup. It changes nothing and can run next to a
-    writer. An archive without a state directory passes.
+    than the archive, for example after a restored backup. A `flushed.json` from earlier in the hour
+    that is still open looks like a crash and is not reported: after restoring `state/` alone, move
+    `flushed.json` away before you start a writer. The check changes nothing and can run next to a
+    writer. An archive without a state directory passes. To verify a copy with `--raw-dir`, name its
+    state directory too.
     `--min-volume-ratio R` (off by default) also reports a day as incomplete when a stream has
     fewer than `R` times the median line count of the previous `--baseline-days` manifest days
     (default 7). A stream missing that day counts as 0 lines. Earlier days on which a stream had
