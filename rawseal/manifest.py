@@ -313,7 +313,7 @@ def build_manifest(
             pman = json.loads(pdata)
         except (OSError, ValueError) as exc:
             problems.append(f"{prev[0]}: previous manifest is unreadable or invalid JSON: {exc}")
-        if pman is not None:
+        else:
             if not isinstance(pman, dict):
                 problems.append(f"{prev[0]}: previous manifest JSON must be an object")
             else:
@@ -325,28 +325,33 @@ def build_manifest(
                 # Load older manifests lazily, only while no sequence has been
                 # found. Filling a list up front opened every older manifest on
                 # every build, even when the previous day already had a last_seq.
-                older_days = [d for d in reversed(manifest_days(manifest_dir)) if d < prev[0]]
-                candidate = pman
-                next_older = 0
-                while candidate is not None:
-                    totals = candidate.get("totals")
-                    if isinstance(totals, dict):
-                        ps = totals.get("last_seq")
-                        pt = totals.get("last_t")
-                        if isinstance(ps, int) and not isinstance(ps, bool):
-                            prev_seq = ps
-                        if isinstance(pt, int) and not isinstance(pt, bool):
-                            prev_t = pt
-                        if prev_seq is not None:
-                            break
-                    candidate = None
-                    while next_older < len(older_days):
-                        d = older_days[next_older]
-                        next_older += 1
-                        m = load_manifest(manifest_dir, d)
-                        if m is not None:
-                            candidate = m
-                            break
+                older_days = iter([d for d in reversed(manifest_days(manifest_dir)) if d < prev[0]])
+                looked_at: str | None = prev[0]
+                candidate: dict[str, Any] | None = pman
+                while looked_at is not None:
+                    totals = candidate.get("totals") if candidate is not None else None
+                    ps = totals.get("last_seq", "missing") if isinstance(totals, dict) else "missing"
+                    # Every version writes a number here, or null for a day without events.
+                    if ps is not None and (not isinstance(ps, int) or isinstance(ps, bool)):
+                        # Stop here: seen from a still older day, the events of this
+                        # day would look missing although they are in the archive.
+                        problems.append(
+                            f"{looked_at}: earlier manifest is damaged and its last sequence number "
+                            "is unknown, so events lost after that day cannot be ruled out"
+                        )
+                        break
+                    prev_seq = ps
+                    pt = totals.get("last_t")
+                    if isinstance(pt, int) and not isinstance(pt, bool):
+                        prev_t = pt
+                    if prev_seq is not None:
+                        break
+                    looked_at = next(older_days, None)
+                    if looked_at is not None:
+                        try:
+                            candidate = load_manifest(manifest_dir, looked_at)
+                        except OSError:
+                            candidate = None
 
     # Days between the previous manifest and this one that hold archive files but have no
     # manifest of their own. Publishing this day would leave them outside the chain for good.

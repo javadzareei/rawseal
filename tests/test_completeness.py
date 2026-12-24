@@ -189,6 +189,90 @@ def test_store_whose_first_manifests_are_all_empty_has_no_false_gap(tmp_path: Pa
     assert manifest["completeness"]["complete"]
 
 
+def damage(manifests: Path, day: str, content: str) -> None:
+    path = manifests / f"{day}.json"
+    path.chmod(0o644)
+    path.write_text(content, encoding="utf-8")
+
+
+DAMAGED = [
+    "", '{"version": 1, "to', "[]", "null", "{}", '{"totals": 7}', '{"totals": {}}',
+    '{"totals": {"last_seq": "5"}}', '{"totals": {"last_seq": true}}',
+]
+
+
+@pytest.mark.parametrize("content", DAMAGED)
+def test_damaged_manifest_directly_before_the_day_is_reported(tmp_path: Path, content: str) -> None:
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1)
+    build_manifest(raw, manifests, DAY1, after(DAY1))
+    record(tmp_path, DAY2)
+    damage(manifests, DAY1, content)
+    completeness = build_manifest(raw, manifests, DAY2, after(DAY2), write=False)["completeness"]
+    assert not completeness["complete"]
+    [problem] = completeness["problems"]
+    assert problem.startswith(f"{DAY1}: ")
+
+
+def test_older_manifest_that_may_not_be_read_is_reported(tmp_path: Path) -> None:
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1)
+    build_manifest(raw, manifests, DAY1, after(DAY1))
+    build_manifest(raw, manifests, DAY2, after(DAY2))
+    (manifests / f"{DAY1}.json").unlink()
+    (manifests / f"{DAY1}.json").mkdir()  # an OSError also for root
+    [problem] = build_manifest(raw, manifests, DAY3, after(DAY3), write=False)["completeness"]["problems"]
+    assert problem.startswith(f"{DAY1}: earlier manifest is damaged")
+
+
+@pytest.mark.parametrize("content", DAMAGED)
+def test_damaged_manifest_behind_an_empty_day_is_reported(tmp_path: Path, content: str) -> None:
+    """The only day with a sequence cannot be read, so there is nothing to compare with."""
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1)
+    build_manifest(raw, manifests, DAY1, after(DAY1))
+    build_manifest(raw, manifests, DAY2, after(DAY2))
+    record(tmp_path, DAY3)
+    damage(manifests, DAY1, content)
+    completeness = build_manifest(raw, manifests, DAY3, after(DAY3), write=False)["completeness"]
+    assert not completeness["complete"]
+    [problem] = completeness["problems"]
+    assert problem.startswith(f"{DAY1}: earlier manifest is damaged")
+    with pytest.raises(NotReady, match="incomplete"):
+        build_manifest(raw, manifests, DAY3, after(DAY3), strict=True)
+
+
+def test_events_of_a_day_with_a_damaged_manifest_are_not_called_missing(tmp_path: Path) -> None:
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1)
+    build_manifest(raw, manifests, DAY1, after(DAY1))
+    record(tmp_path, DAY2, restart=True)
+    build_manifest(raw, manifests, DAY2, after(DAY2))
+    build_manifest(raw, manifests, DAY3, after(DAY3))
+    record(tmp_path, DAY4, restart=True)
+    damage(manifests, DAY2, "")
+    completeness = build_manifest(raw, manifests, DAY4, after(DAY4), write=False)["completeness"]
+    # DAY1 is readable, but between it and DAY4 lie the events of DAY2.
+    assert completeness["missing_seq"] == [] and completeness["restart_skips"] == []
+    [problem] = completeness["problems"]
+    assert problem.startswith(f"{DAY2}: ")
+
+
+def test_damaged_manifest_that_the_search_does_not_need_changes_nothing(tmp_path: Path) -> None:
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1)
+    build_manifest(raw, manifests, DAY1, after(DAY1))
+    record(tmp_path, DAY2, restart=True)
+    build_manifest(raw, manifests, DAY2, after(DAY2))
+    build_manifest(raw, manifests, DAY3, after(DAY3))
+    record(tmp_path, DAY4, restart=True)
+    clock = after(DAY4)
+    before = build_manifest(raw, manifests, DAY4, clock, write=False)
+    assert before["completeness"]["complete"]
+    damage(manifests, DAY1, "")
+    assert build_manifest(raw, manifests, DAY4, clock, write=False) == before
+
+
 def test_downtime_is_reported_across_days(tmp_path: Path) -> None:
     raw, manifests = tmp_path / "raw", tmp_path / "manifests"
     record(tmp_path, DAY1)
