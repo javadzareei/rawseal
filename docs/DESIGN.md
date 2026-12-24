@@ -146,6 +146,11 @@ files are read. If the state directory is lost and the newest archive data is ol
 floor can be lower than numbers already used; keep the state directory with the archive, or start
 a fresh store.
 
+`verify_state()` compares `flushed.json` and `seq_hwm` with the archive. It reads the marker first,
+then the archive, and then both files again: what was confirmed before must be on disk, and the
+state files only move forward, so a running writer never looks wrong. Records and damaged bytes
+past the marker are not reported, because the next writer repairs them.
+
 Archive readers, writers, sealers, and manifest scans use a configurable byte limit per JSON
 record. Batch readers re-resolve an hour whose path disappears before the first record is
 emitted. The archive roots and path components remain a trusted boundary.

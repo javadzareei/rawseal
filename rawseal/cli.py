@@ -41,6 +41,7 @@ from .paths import PART, list_files, validate_key, validate_stream
 from .reader import TailReader, iter_events
 from .record import DEFAULT_MAX_RECORD_BYTES, DamagedFile, DamagedRecord, RecordTooLong, encode
 from .sealer import Ownership, seal_pending
+from .state import verify_state
 from .timeutil import day_start_ms, next_day, parse_time_ms, validate_day
 from .writer import MARKER_NAME, check_marker
 from .zst import (
@@ -214,7 +215,7 @@ def _cmd_manifest(args: argparse.Namespace) -> int:
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
-    store, raw_dir, _state_dir, manifest_dir = _store_dirs(args)
+    store, raw_dir, state_dir, manifest_dir = _store_dirs(args)
     if args.strict and args.chain_only:
         print("error: --strict requires the archive inventory; omit --chain-only", file=sys.stderr)
         return 2
@@ -287,6 +288,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                     )
         else:
             checked_days = existing_days
+    if not args.chain_only and not args.day:
+        coverage_problems.extend(verify_state(raw_dir, state_dir))
 
     all_problems = chain_problems + file_problems
     checksums_ok = not all_problems
@@ -636,7 +639,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument(
         "--manifest-dir", help="Override manifest directory (default: <store>/manifests)"
     )
-    p_ver.add_argument("--day", action="append", help="Specific UTC day to verify (repeatable)")
+    p_ver.add_argument("--state-dir", help="Override state directory (default: <store>/state)")
+    p_ver.add_argument(
+        "--day", action="append",
+        help="Specific UTC day to verify (repeatable); leaves out the state directory",
+    )
     p_ver.add_argument(
         "--chain-only",
         action="store_true",

@@ -61,6 +61,7 @@ from .sealer import (
     status_dict,
 )
 from .seq import SeqAllocator
+from .state import verify_state
 from .timeutil import DAY_MS, HOUR_MS, MINUTE_MS, MS, Clock, FakeClock
 from .writer import (
     MARKER_NAME,
@@ -145,6 +146,7 @@ __all__ = [
     "verify_coverage",
     "verify_entries",
     "verify_files",
+    "verify_state",
     "verify_volume",
     "write_marker",
 ]
