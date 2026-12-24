@@ -1,25 +1,24 @@
 # rawseal roadmap
 
-The 0.x releases (current: `0.5.0`) focus on the single-host append-only raw event store, crash-safe writer, verify-by-decompression zstd sealer, bounded-memory readers, hash-chained daily manifests, and CLI.
+The 0.x releases (current: `0.6.0`) focus on the single-host append-only raw event store, crash-safe writer, verify-by-decompression zstd sealer, bounded-memory readers, hash-chained daily manifests, and CLI.
 
 <!-- status:start -->
 ## Current status
 
-Last reviewed: 2026-12-23. This section lists the open issues and pull requests on that date, so you can see what is known, what is being worked on and where help is welcome. The issue tracker is always more current: [open issues](https://github.com/javadzareei/rawseal/issues), [good first issues](https://github.com/javadzareei/rawseal/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22), [help wanted](https://github.com/javadzareei/rawseal/issues?q=is%3Aopen+is%3Aissue+label%3A%22help+wanted%22).
+Last reviewed: 2026-12-24. This section lists the open issues and pull requests on that date, so you can see what is known, what is being worked on and where help is welcome. The issue tracker is always more current: [open issues](https://github.com/javadzareei/rawseal/issues), [good first issues](https://github.com/javadzareei/rawseal/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22), [help wanted](https://github.com/javadzareei/rawseal/issues?q=is%3Aopen+is%3Aissue+label%3A%22help+wanted%22).
 
 ### In progress
 
 Pull requests under review or being revised:
 
-- [#83](https://github.com/javadzareei/rawseal/pull/83) fix: skip empty-day manifests in continuity checks
 - [#91](https://github.com/javadzareei/rawseal/pull/91) Bump the github-actions group with 2 updates
+- [#103](https://github.com/javadzareei/rawseal/pull/103) Report a cut-off sealed file and return every good record before damage
 
 ### Known problems
 
 Confirmed bugs. A fix is welcome for any of them; comment on the issue first so two people do not do the same work.
 
 - [#15](https://github.com/javadzareei/rawseal/issues/15) Instance lock pid is written in place without fsync (good first issue)
-- [#82](https://github.com/javadzareei/rawseal/issues/82) A manifest for an empty day hides missing events at the start of the next day (help wanted, good first issue) - pull request #83 open
 
 ### Security hardening
 
@@ -42,16 +41,8 @@ Small, self-contained tasks with acceptance criteria, suitable for a first contr
 Larger tasks where outside help is especially welcome.
 
 - [#21](https://github.com/javadzareei/rawseal/issues/21) Use compression.zstd from the standard library on Python 3.14+
-- [#23](https://github.com/javadzareei/rawseal/issues/23) Check state files in rawseal verify
 - [#24](https://github.com/javadzareei/rawseal/issues/24) Fault-injection test harness
 - [#25](https://github.com/javadzareei/rawseal/issues/25) Configurable auto-flush policy
-- [#51](https://github.com/javadzareei/rawseal/issues/51) Store scans parse every file name, so large stores make start-up and seal passes slow (performance)
-
-### Other planned improvements
-
-Accepted ideas and maintenance work that is not scheduled yet.
-
-- [#13](https://github.com/javadzareei/rawseal/issues/13) split_record_chunk copies a long pending line on every chunk
 
 <!-- status:end -->
 
