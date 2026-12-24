@@ -50,6 +50,8 @@ def random_store(raw: Path, rng: random.Random) -> None:
                     names += [hour + end for end in RARE if rng.random() < 0.1 * fill]
                     for name in names:
                         kind = rng.random()
+                        if os.path.lexists(folder / name):
+                            continue  # 05.JSONL is 05.jsonl on a disk that ignores case
                         if kind < 0.03:
                             (folder / name).mkdir()
                         elif kind < 0.06:
