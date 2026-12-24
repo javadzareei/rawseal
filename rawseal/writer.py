@@ -49,6 +49,7 @@ from .paths import (
     finalized_day_path,
     hour_key,
     list_files,
+    newest_files,
     raw_writer_lock_path,
     read_crash_gaps,
     validate_key,
@@ -477,12 +478,7 @@ def recover_parts(
         report.files.append(
             RecoveredFile(str(path), before, after, "pending", lines_cut, cut, damaged)
         )
-    days = sorted(
-        {fid.day for fid, _p, _s in list_files(raw_dir, streams=streams, states=(CLOSED, SEAL_META))}
-    )[-2:]
-    for _fid, path, state in list_files(
-        raw_dir, days=days, streams=streams, states=(CLOSED, SEAL_META)
-    ):
+    for _fid, path, state in newest_files(raw_dir, 2, streams=streams, states=(CLOSED, SEAL_META)):
         if state == CLOSED:
             line = _last_line(path, max_record_bytes=max_record_bytes)
             if line:

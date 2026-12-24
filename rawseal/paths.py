@@ -16,9 +16,10 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from .timeutil import DAY_RE as DAY_RE
 from .timeutil import day_str, hour_str, is_valid_day, validate_day
@@ -42,6 +43,8 @@ _SUFFIXES = (  # longest first
     (".seal.json", SEAL_META),
     (".jsonl", CLOSED),
 )
+_ENDINGS = {state: suffix for suffix, state in _SUFFIXES} | {TMP: ".tmp"}
+_SEALED_HOUR = {"jsonl.zst", "seal.json"}  # what is left of an hour that needs no more work
 
 
 def validate_stream(stream: str) -> str:
@@ -183,29 +186,28 @@ def discover_streams(raw_dir: Path) -> list[str]:
     return found
 
 
+def _parse_name(name: str) -> tuple[str, str] | None:
+    """Return ``(hour, state)`` of a raw file's name, or ``None`` if it is not one."""
+    if name.endswith(".tmp"):
+        tmp_match = _TMP_RE.fullmatch(name)
+        return None if tmp_match is None else (tmp_match.group("hour"), TMP)
+    for suffix, state in _SUFFIXES:
+        if name.endswith(suffix):
+            hour = name[: -len(suffix)]
+            return (hour, state) if HOUR_RE.fullmatch(hour) else None
+    return None
+
+
 def parse_path(
     path: Path,
     streams: Iterable[str] | None = None,
 ) -> tuple[RawFileId, str] | None:
     """Parse ``path`` into ``(RawFileId, state)``, or return ``None`` if it is not a raw file."""
     path = Path(path)
-    name = path.name
-    state = ""
-    hour = ""
-    tmp_match = _TMP_RE.fullmatch(name)
-    if tmp_match is not None:
-        hour = tmp_match.group("hour")
-        state = TMP
-    else:
-        for suffix, candidate in _SUFFIXES:
-            if name.endswith(suffix):
-                hour = name[: -len(suffix)]
-                state = candidate
-                break
-        else:
-            return None
-        if not HOUR_RE.fullmatch(hour):
-            return None
+    parsed = _parse_name(path.name)
+    if parsed is None:
+        return None
+    hour, state = parsed
     day = path.parent.name
     key = path.parent.parent.name
     stream = path.parent.parent.parent.name
@@ -220,6 +222,68 @@ def parse_path(
     return RawFileId(day, hour, stream, key), state
 
 
+class _DayDir(NamedTuple):
+    stream: str
+    key: str
+    day: str
+    path: str
+
+    def files(self, names: Iterable[str]) -> Iterator[tuple[RawFileId, Path, str]]:
+        """Yield the raw files among ``names`` in this directory."""
+        for name in names:
+            parsed = _parse_name(name)
+            if parsed is not None:
+                fid = RawFileId(self.day, parsed[0], self.stream, self.key)
+                yield fid, Path(self.path, name), parsed[1]
+
+
+def _day_dirs(
+    raw_dir: Path,
+    streams: Iterable[str] | None = None,
+    keys: set[str] | None = None,
+    days: set[str] | None = None,
+) -> Iterator[_DayDir]:
+    """Yield every directory whose name is a UTC day, whatever the name of its key directory."""
+    raw_dir = Path(raw_dir)
+    if streams is not None:
+        stream_list = list(dict.fromkeys(validate_stream(s) for s in streams))
+    else:
+        stream_list = discover_streams(raw_dir)
+    for stream in stream_list:
+        sdir = raw_dir / stream
+        if not sdir.is_dir():
+            continue
+        for key_entry in os.scandir(sdir):
+            key = key_entry.name
+            if (keys is not None and key not in keys) or not key_entry.is_dir():
+                continue
+            for day_entry in os.scandir(key_entry.path):
+                day = day_entry.name
+                if days is not None and day not in days:
+                    continue
+                if day_entry.is_dir() and is_valid_day(day):
+                    yield _DayDir(stream, key, day, day_entry.path)
+
+
+def _sort_files(files: list[tuple[RawFileId, Path, str]]) -> list[tuple[RawFileId, Path, str]]:
+    files.sort(key=lambda item: (item[0], item[2], str(item[1])))
+    return files
+
+
+def _files_in(
+    day_dirs: Iterable[_DayDir], states: Iterable[str] | None = None
+) -> list[tuple[RawFileId, Path, str]]:
+    """List the raw files in ``day_dirs``. Names with another ending than wanted are not parsed."""
+    wanted = _ENDINGS if states is None else set(states) & _ENDINGS.keys()
+    endings = tuple(_ENDINGS[state] for state in wanted)
+    out: list[tuple[RawFileId, Path, str]] = []
+    for day_dir in day_dirs:
+        if KEY_RE.fullmatch(day_dir.key):
+            names = [f.name for f in os.scandir(day_dir.path) if f.name.endswith(endings)]
+            out.extend(day_dir.files(names))
+    return out
+
+
 def list_files(
     raw_dir: Path,
     days: Iterable[str] | None = None,
@@ -230,45 +294,57 @@ def list_files(
     include_all_key: bool = False,
 ) -> list[tuple[RawFileId, Path, str]]:
     """List raw archive files matching optional filters, sorted by ``(id, state)``."""
-    raw_dir = Path(raw_dir)
-    out: list[tuple[RawFileId, Path, str]] = []
     day_set = set(days) if days is not None else None
-    if streams is not None:
-        stream_list = list(dict.fromkeys(validate_stream(s) for s in streams))
-        allowed_streams: set[str] | None = set(stream_list)
-    else:
-        stream_list = discover_streams(raw_dir)
-        allowed_streams = None
     key_set = set(keys) if keys is not None else None
-    state_set = set(states) if states is not None else None
-    for stream in stream_list:
-        sdir = raw_dir / stream
-        if not sdir.is_dir():
+    if key_set is not None and include_all_key:
+        key_set.add(ALL)
+    return _sort_files(_files_in(_day_dirs(raw_dir, streams, key_set, day_set), states))
+
+
+def newest_files(
+    raw_dir: Path,
+    n_days: int,
+    streams: Iterable[str] | None = None,
+    states: Iterable[str] | None = None,
+) -> list[tuple[RawFileId, Path, str]]:
+    """Like :func:`list_files`, for the newest ``n_days`` days that have such files.
+
+    Older days are not opened, so the time does not grow with the files of the whole history.
+    """
+    states = None if states is None else set(states)
+    by_day: dict[str, list[_DayDir]] = {}
+    for day_dir in _day_dirs(raw_dir, streams):
+        by_day.setdefault(day_dir.day, []).append(day_dir)
+    out: list[tuple[RawFileId, Path, str]] = []
+    for day in sorted(by_day, reverse=True):
+        if n_days <= 0:
+            break
+        found = _files_in(by_day[day], states)
+        out.extend(found)
+        n_days -= bool(found)
+    return _sort_files(out)
+
+
+def unfinished_files(
+    raw_dir: Path, streams: Iterable[str] | None = None
+) -> list[tuple[RawFileId, Path, str]]:
+    """Like :func:`list_files`, without the hours that need no more work.
+
+    Those have a sealed file, its ``seal.json`` and nothing else. In a store with a long
+    history that is nearly every hour, so their names are only compared and not parsed.
+    """
+    out: list[tuple[RawFileId, Path, str]] = []
+    for day_dir in _day_dirs(raw_dir, streams):
+        if not KEY_RE.fullmatch(day_dir.key):
             continue
-        for key_entry in os.scandir(sdir):
-            if not key_entry.is_dir():
-                continue
-            if key_set is not None and key_entry.name not in key_set and (
-                not include_all_key or key_entry.name != ALL
-            ):
-                continue
-            for day_entry in os.scandir(key_entry.path):
-                if not day_entry.is_dir():
-                    continue
-                if day_set is not None and day_entry.name not in day_set:
-                    continue
-                if not is_valid_day(day_entry.name):
-                    continue
-                for f in os.scandir(day_entry.path):
-                    parsed = parse_path(Path(f.path), streams=allowed_streams)
-                    if parsed is None:
-                        continue
-                    fid, state = parsed
-                    if state_set is not None and state not in state_set:
-                        continue
-                    out.append((fid, Path(f.path), state))
-    out.sort(key=lambda item: (item[0], item[2], str(item[1])))
-    return out
+        endings: dict[str, set[str]] = {}
+        for entry in os.scandir(day_dir.path):
+            hour, _, ending = entry.name.partition(".")
+            endings.setdefault(hour, set()).add(ending)
+        for hour, found in endings.items():
+            if found != _SEALED_HOUR:
+                out.extend(day_dir.files(f"{hour}.{ending}" for ending in found))
+    return _sort_files(out)
 
 
 def readable_files(
@@ -302,21 +378,4 @@ def readable_files(
 
 def days_present(raw_dir: Path, streams: Iterable[str] | None = None) -> list[str]:
     """Return all UTC ``YYYY-MM-DD`` dates that have directories under ``raw_dir``."""
-    raw_dir = Path(raw_dir)
-    stream_list = (
-        list(dict.fromkeys(validate_stream(s) for s in streams))
-        if streams is not None
-        else discover_streams(raw_dir)
-    )
-    days: set[str] = set()
-    for stream in stream_list:
-        sdir = raw_dir / stream
-        if not sdir.is_dir():
-            continue
-        for key_entry in os.scandir(sdir):
-            if not key_entry.is_dir():
-                continue
-            for day_entry in os.scandir(key_entry.path):
-                if day_entry.is_dir() and is_valid_day(day_entry.name):
-                    days.add(day_entry.name)
-    return sorted(days)
+    return sorted({day_dir.day for day_dir in _day_dirs(raw_dir, streams)})

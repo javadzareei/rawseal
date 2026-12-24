@@ -66,7 +66,7 @@ Final manifest publication serializes the manifest chain and takes a lock for th
 
 ### 5. Sealer state machine (`rawseal/sealer.py`)
 
-`seal_pending()` acquires an exclusive non-blocking `fcntl.flock` on `raw/.sealer.lock` for the duration of the pass (raising `InstanceLocked` if another sealer process is already active on the same `raw_dir`). It is safe to run alongside a live `RawWriter` because the writer only appends to `.jsonl.part` while the sealer only processes closed `.jsonl` files.
+`seal_pending()` acquires an exclusive non-blocking `fcntl.flock` on `raw/.sealer.lock` for the duration of the pass (raising `InstanceLocked` if another sealer process is already active on the same `raw_dir`). It is safe to run alongside a live `RawWriter` because the writer only appends to `.jsonl.part` while the sealer only processes closed `.jsonl` files. An hour with a sealed file, its `seal.json` and nothing else needs no work. A pass compares only the names of such hours, so an idle pass stays fast however long the history is.
 
 For each closed `HH.jsonl` file:
 
