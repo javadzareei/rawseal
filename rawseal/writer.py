@@ -123,12 +123,18 @@ def _require_same(path: Path, st: os.stat_result) -> None:
 
 def _last_line(
     path: Path, chunk_size: int = _SCAN_CHUNK, max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
+    *, first_bytes: int | None = None,
 ) -> bytes | None:
-    """Return the last non-empty newline-terminated line of ``path`` regardless of line length."""
+    """Return the last non-empty newline-terminated line of ``path`` regardless of line length.
+
+    With ``first_bytes``, the rest of the file is left out.
+    """
     try:
         size = os.path.getsize(path)
     except FileNotFoundError:
         return None
+    if first_bytes is not None:
+        size = min(size, first_bytes)
     if size == 0:
         return None
     fd, _st = open_regular(Path(path), os.O_RDONLY)
