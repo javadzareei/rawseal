@@ -45,3 +45,5 @@ Maintainer: [@javadzareei](https://github.com/javadzareei)
   - [#73](https://github.com/javadzareei/rawseal/pull/73) Remove stale manifest temp files before publishing
 - [@kukirin-ui](https://github.com/kukirin-ui)
   - [#78](https://github.com/javadzareei/rawseal/pull/78) ci: move GitHub Actions off deprecated Node.js 20
+- [@feige7007](https://github.com/feige7007)
+  - [#83](https://github.com/javadzareei/rawseal/pull/83) fix: skip empty-day manifests in continuity checks

@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.6.0 (2026-12-24)
+
+Damage that earlier versions passed over in silence is now reported, and starting a writer on a long history is fast. The archive format and the keys of `verify --json` are the same as in 0.5.0. Four things can behave differently after the upgrade:
+
+- **`rawseal verify --strict` can end with exit code 1 on a store that passed before**, because it now also compares the files in `state/` with the archive. `verify --json` lists what it finds there in `coverage_problems` and sets `complete` to false. If you verify a copy with `--raw-dir`, name the state directory that belongs to it with `--state-dir`.
+- `rawseal cat`, `rawseal tail` and `iter_events` stop with an error at a sealed file that is cut off, and `rawseal seal --adopt-orphans` refuses it. Before, its last records were missing without a word.
+- A `TailReader` that has met a damaged record in a sealed file raises that error again on every later `poll()`. Before, it went on after the damage and left out good records around it. To read past the damage, repair or move the file and create a new reader.
+- A new day is now also reported as incomplete when the damaged manifest is older than the previous one, or is still valid JSON. A line names the damaged day.
+
+What is new:
+
+- A sealed file that is cut off, for example by a copy that broke off, is reported as damaged by every command and reader that opens it. `rawseal seal` does not open files that are already sealed, so run `rawseal verify` after you copy a store.
+- `TailReader` and `rawseal tail` return every good record before a damaged one, then raise the error, in closed and in sealed files alike. A failed read of the disk is raised once, and the next `poll()` goes on where it stopped.
+- `rawseal verify` reports damaged state files, confirmed records that are missing from the archive, and state files that are older than the archive, for example after a restored backup. A `flushed.json` from earlier in the hour that is still open cannot be told from a crash and is not reported: after restoring `state/` alone, move `flushed.json` away before you start a writer.
+- Starting a writer, a sealing pass with nothing to do and the sealer's status no longer take longer with every day of history: 0.1 seconds instead of 6 to 8 on a store with 172,800 files.
+- Very long lines are read faster: a line of 16 MiB takes about a tenth of the time.
+- A manifest of a day without events no longer hides events that were lost at the start of the next day. Before, such a day was certified as complete ([#82](https://github.com/javadzareei/rawseal/issues/82), by [@feige7007](https://github.com/feige7007)).
+- The README shows a recording of the quick start.
+
 ## 0.5.0 (2026-12-23)
 
 The new command `rawseal check` finds missing data in recordings that any program wrote, without a rawseal store. The archive format is the same as in 0.4.0. Nothing has to be changed when you upgrade, unless your Python code catches `json.JSONDecodeError` from `TailReader`: catch `DamagedRecord` or `ValueError` instead.
