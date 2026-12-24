@@ -4,9 +4,9 @@
 
 ## 0.6.0 (2026-12-24)
 
-Damage that earlier versions passed over in silence is now reported, and starting a writer on a long history is fast. The archive format is the same as in 0.5.0, and `verify --json` too. Four things can behave differently after the upgrade:
+Damage that earlier versions passed over in silence is now reported, and starting a writer on a long history is fast. The archive format and the keys of `verify --json` are the same as in 0.5.0. Four things can behave differently after the upgrade:
 
-- **`rawseal verify --strict` can end with exit code 1 on a store that passed before**, because it now also compares the files in `state/` with the archive. If you verify a copy with `--raw-dir`, name the state directory that belongs to it with `--state-dir`.
+- **`rawseal verify --strict` can end with exit code 1 on a store that passed before**, because it now also compares the files in `state/` with the archive. `verify --json` lists what it finds there in `coverage_problems` and sets `complete` to false. If you verify a copy with `--raw-dir`, name the state directory that belongs to it with `--state-dir`.
 - `rawseal cat`, `rawseal tail` and `iter_events` stop with an error at a sealed file that is cut off, and `rawseal seal --adopt-orphans` refuses it. Before, its last records were missing without a word.
 - A `TailReader` that has met a damaged record in a sealed file raises that error again on every later `poll()`. Before, it went on after the damage and left out good records around it. To read past the damage, repair or move the file and create a new reader.
 - A new day is reported as incomplete while an earlier manifest is damaged, with a line that names the damaged day.
