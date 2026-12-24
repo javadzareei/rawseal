@@ -169,18 +169,8 @@ unterminated tail. Event readers still skip blank lines.
     {YYYY-MM-DD}.provisional.json # optional snapshot outside the finalized chain
 ```
 
-Record envelope (compact UTF-8 JSON, one object per line):
-
-```json
-{"seq":1,"t":1768435200000,"stream":"telemetry","key":"sensor-a","payload":{"temp_c":20.0},"meta":{"source":"synthetic-sim"}}
-```
-
-- `seq`: strictly increasing global integer sequence number.
-- `t`: non-decreasing UTC receive time in integer milliseconds since the Unix epoch.
-- `stream`: stream name matching `[a-z0-9_-]{1,64}`.
-- `key`: partition key matching `[A-Za-z0-9._:@+-]{1,128}` (cannot be `.` or `..`).
-- `payload`: any JSON-serializable value (`dict`, `str`, `list`, number, `bool`, or `null`).
-- `meta`: optional JSON object with transport or encoding metadata (omitted when `None`).
+Record envelope and every file's fields are specified in [docs/FORMAT.md](docs/FORMAT.md) —
+everything a program needs to read and check a store without rawseal's code.
 
 ## CLI reference
 
@@ -307,6 +297,7 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
 ## Documentation
 
 - [Architecture and durability invariants](https://github.com/javadzareei/rawseal/blob/main/docs/DESIGN.md)
+- [Store format: every file, field and hash](https://github.com/javadzareei/rawseal/blob/main/docs/FORMAT.md)
 - [Roadmap and good first issues](https://github.com/javadzareei/rawseal/blob/main/ROADMAP.md)
 - [Contributing guidelines](https://github.com/javadzareei/rawseal/blob/main/CONTRIBUTING.md)
 - [Security policy](https://github.com/javadzareei/rawseal/blob/main/SECURITY.md)

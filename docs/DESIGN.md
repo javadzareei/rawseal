@@ -1,6 +1,6 @@
 # rawseal Design
 
-This document describes the architecture, durability invariants, and failure-recovery rules of `rawseal` 0.1.0.
+This document describes the architecture, durability invariants, and failure-recovery rules of `rawseal` 0.1.0. What is actually in each file — fields, types and hashes — is specified in [FORMAT.md](FORMAT.md); this page explains why.
 
 ## Goals
 
