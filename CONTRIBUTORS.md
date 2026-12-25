@@ -43,7 +43,10 @@ Maintainer: [@javadzareei](https://github.com/javadzareei)
 - [@mdabydeen](https://github.com/mdabydeen)
   - [#86](https://github.com/javadzareei/rawseal/pull/86) Report damaged hour files and records without tracebacks
   - [#73](https://github.com/javadzareei/rawseal/pull/73) Remove stale manifest temp files before publishing
+  - [#114](https://github.com/javadzareei/rawseal/pull/114) Report events outside the day in one manifest problem line per file
 - [@kukirin-ui](https://github.com/kukirin-ui)
   - [#78](https://github.com/javadzareei/rawseal/pull/78) ci: move GitHub Actions off deprecated Node.js 20
 - [@feige7007](https://github.com/feige7007)
   - [#83](https://github.com/javadzareei/rawseal/pull/83) fix: skip empty-day manifests in continuity checks
+- [@KaranDev316](https://github.com/KaranDev316)
+  - [#113](https://github.com/javadzareei/rawseal/pull/113) Test the limits and defaults of the volume and file checks
