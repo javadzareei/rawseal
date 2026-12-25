@@ -372,6 +372,7 @@ def build_manifest(
     duplicates = 0
     out_of_order = 0
     t_backwards = 0
+    outside_day: dict[RawFileId, tuple[int, int, int]] = {}
     missing: list[list[int]] = []
     restart_skips: list[list[int]] = []
     crash_skips: list[list[int]] = []
@@ -400,7 +401,8 @@ def build_manifest(
             if 0 <= idx < 86400:
                 sec[idx] += 1
             else:
-                problems.append(f"{fid.rel_sealed()}: seq {seq_val} has t outside {day}")
+                count, first_outside, _ = outside_day.get(fid, (0, seq_val, seq_val))
+                outside_day[fid] = (count + 1, first_outside, seq_val)
             if restart_flag:
                 restarts.append(seq_val)
                 if prev_t is not None and t_val > prev_t:
@@ -424,6 +426,13 @@ def build_manifest(
             prev_seq = max(seq_val, prev_seq if prev_seq is not None else seq_val)
             prev_t = max(t_val, prev_t if prev_t is not None else t_val)
             last_seq, last_t = prev_seq, prev_t
+
+    # One line per file: a bad clock can put thousands of events outside the day.
+    for fid, (count, first_outside, last_outside) in outside_day.items():
+        problems.append(
+            f"{fid.rel_sealed()}: {count} event(s) have t outside {day} "
+            f"(seq {first_outside} to {last_outside})"
+        )
 
     entries: list[dict[str, Any]] = []
     per_stream: dict[str, dict[str, Any]] = {}

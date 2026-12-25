@@ -299,3 +299,35 @@ def test_day_with_data_but_no_manifest_blocks_a_later_publish(tmp_path: Path) ->
         build_manifest(raw, manifests, DAY3, after(DAY3))
     build_manifest(raw, manifests, DAY2, after(DAY2))
     assert build_manifest(raw, manifests, DAY3, after(DAY3))["completeness"]["complete"]
+
+
+def test_events_outside_the_day_are_one_problem_line_per_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    raw, day0 = tmp_path / "raw", day_start_ms(DAY1)
+    first_inside, last_inside = day0, day0 + DAY_MS - 1
+    hours = {
+        "00": [first_inside, *(day0 - 1 - n for n in range(50)), first_inside],
+        "01": [last_inside, day0 + DAY_MS],
+        "02": [first_inside, last_inside],
+    }
+    seq = 0
+    for hour, times in hours.items():
+        closed = RawFileId(DAY1, hour, "telemetry", "sensor").closed_path(raw)
+        closed.parent.mkdir(parents=True, exist_ok=True)
+        with closed.open("w") as fh:
+            for t in times:
+                seq += 1
+                fh.write(json.dumps({"seq": seq, "t": t, "payload": None}) + "\n")
+    assert not seal_pending(raw).errors
+
+    comp = build_manifest(raw, tmp_path / "m", DAY1, after(DAY1), write=False)["completeness"]
+    expected = [
+        f"raw/telemetry/sensor/{DAY1}/00.jsonl.zst: 50 event(s) have t outside {DAY1} (seq 2 to 51)",
+        f"raw/telemetry/sensor/{DAY1}/01.jsonl.zst: 1 event(s) have t outside {DAY1} (seq 54 to 54)",
+    ]
+    assert comp["problems"] == expected
+    assert not comp["complete"]
+
+    assert main(["manifest", "--store", str(tmp_path), "--day", DAY1, "--dry-run", "--strict"]) == 1
+    assert capsys.readouterr().err == "".join(f"problem: {line}\n" for line in expected)
