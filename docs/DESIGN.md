@@ -18,6 +18,7 @@ Every event receives a strictly increasing integer `seq`. To avoid an `fsync` on
 - Within a single writer process run, `seq` is contiguous (`k, k+1, k+2, ...`).
 - After a clean restart or crash (`SIGKILL`), the writer resumes at `max(seq_hwm, recovered_max_seq + 1, flushed_seq + 1)`.
 - Unused numbers from the previous process's block appear as a jump immediately before a restart marker event (for example `{"event": "writer_start"}`). Daily manifests classify those jumps as `restart_skips` rather than `missing_seq`.
+- The event is not needed for that. With a usable `flushed.json`, a starting writer adds `[last confirmed or recovered seq + 1, next seq - 1]` to `raw/.restart_skips.json` before it can store an event, and manifests report a jump inside such a range as `restart_skips` too. The range ends below the new writer's first number and starts above everything a flush confirmed, so an event that is lost later is still `missing_seq`.
 
 ### 2. Non-decreasing receive time (`t`)
 
@@ -102,7 +103,7 @@ If a crash occurs at any step, the next `seal_pending()` call repairs it:
 3. Performs a single hourly merged streaming pass over all sealed files to verify:
    - every non-empty line parses as a valid JSON object with integer `seq` and `t`,
    - actual decompressed `lines`, `content_bytes`, `content_sha256`, `first_seq`, `last_seq`, `first_t`, and `last_t` match `.seal.json` (recording verified values in manifest entries and flagging mismatches as problems),
-   - zero duplicate `seq`, zero out-of-order `seq`, zero unexpected `missing_seq` gaps (allowing gaps only at configured restart events, reported as `restart_skips`, and inside ranges recorded in `raw/.crash_gaps.json`, reported as `crash_skips`),
+   - zero duplicate `seq`, zero out-of-order `seq`, zero unexpected `missing_seq` gaps (allowing gaps only at configured restart events and inside ranges recorded in `raw/.restart_skips.json`, reported as `restart_skips`, and inside ranges recorded in `raw/.crash_gaps.json`, reported as `crash_skips`),
    - recorder downtime: for each restart event, `downtime` records the time from the last event before it (on this day or in the previous manifest) to the restart itself, and `downtime_ms` adds them up. Downtime does not make a day incomplete, because nothing was lost from what was recorded, but it shows when nothing was being recorded,
    - zero backward `t` jumps and all timestamps inside the UTC day,
    - presence of any caller-configured `required_streams` in every active hour (an empty day with non-empty `required_streams` is marked `complete=False`; an empty day without `required_streams` produces a valid 0-file manifest),

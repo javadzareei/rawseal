@@ -20,16 +20,24 @@ from rawseal.timeutil import DAY_MS, HOUR_MS, day_start_ms
 DAY1, DAY2, DAY3, DAY4 = "2026-01-15", "2026-01-16", "2026-01-17", "2026-01-18"
 
 
-def record(root: Path, day: str, *, restart: bool = False, count: int = 2) -> None:
+def record(
+    root: Path, day: str, *, restart: bool = False, count: int = 2, lose_first: bool = False,
+) -> None:
     clock = FakeClock(day_start_ms(day) + 60_000)
     with RawWriter(root / "raw", root / "state", clock, seq_block=10) as writer:
         if restart:
             writer.append("control", ALL, control_payload("writer_start"))
+        if lose_first:
+            writer.append("telemetry", "lost", {"n": -1})
         for n in range(count):
             writer.append("telemetry", "sensor", {"n": n})
             clock.advance(1_000)
         writer.close_all()
     assert not seal_pending(root / "raw", level=3, window_log=20).errors
+    if lose_first:
+        fid = RawFileId(day, "00", "telemetry", "lost")
+        fid.sealed_path(root / "raw").unlink()
+        fid.seal_meta_path(root / "raw").unlink()
 
 
 def after(day: str) -> FakeClock:
@@ -138,12 +146,12 @@ def test_continuity_uses_the_newest_earlier_manifest(tmp_path: Path) -> None:
     raw, manifests = tmp_path / "raw", tmp_path / "manifests"
     record(tmp_path, DAY1)
     build_manifest(raw, manifests, DAY1, after(DAY1))
-    # Nothing was recorded on DAY2. The new writer on DAY3 skips the rest of its seq block
-    # but writes no restart event, so the jump is a real gap.
-    record(tmp_path, DAY3)
+    # Nothing was recorded on DAY2. The new writer on DAY3 skips the rest of its seq block,
+    # and its first event is lost afterwards: only that one is a real gap.
+    record(tmp_path, DAY3, lose_first=True)
     manifest = build_manifest(raw, manifests, DAY3, after(DAY3), write=False)
     assert manifest["prev"]["day"] == DAY1
-    assert manifest["completeness"]["missing_seq"]
+    assert manifest["completeness"]["missing_seq"] == [[11, 11]]
     assert not manifest["completeness"]["complete"]
 
 
@@ -154,11 +162,11 @@ def test_empty_day_manifest_does_not_hide_next_day_gap(tmp_path: Path) -> None:
     build_manifest(raw, manifests, DAY1, after(DAY1))
     # A quiet day still gets a manifest, with no last_seq.
     build_manifest(raw, manifests, DAY2, after(DAY2))
-    # DAY3 loses its first hour; the jump from DAY1's seq is a real gap.
-    record(tmp_path, DAY3)
+    # DAY3 loses its first event, which only DAY1's seq can show.
+    record(tmp_path, DAY3, lose_first=True)
     manifest = build_manifest(raw, manifests, DAY3, after(DAY3), write=False)
     assert manifest["prev"]["day"] == DAY2
-    assert manifest["completeness"]["missing_seq"]
+    assert manifest["completeness"]["missing_seq"] == [[11, 11]]
     assert not manifest["completeness"]["complete"]
 
 
@@ -169,11 +177,11 @@ def test_several_empty_days_in_a_row_still_report_the_gap(tmp_path: Path) -> Non
     build_manifest(raw, manifests, DAY1, after(DAY1))
     build_manifest(raw, manifests, DAY2, after(DAY2))
     build_manifest(raw, manifests, DAY3, after(DAY3))
-    # DAY4 loses its first hour; continuity must still trace back to DAY1's seq.
-    record(tmp_path, DAY4)
+    # DAY4 loses its first event; continuity must still trace back to DAY1's seq.
+    record(tmp_path, DAY4, lose_first=True)
     manifest = build_manifest(raw, manifests, DAY4, after(DAY4), write=False)
     assert manifest["prev"]["day"] == DAY3
-    assert manifest["completeness"]["missing_seq"]
+    assert manifest["completeness"]["missing_seq"] == [[11, 11]]
     assert not manifest["completeness"]["complete"]
 
 
