@@ -650,7 +650,9 @@ class RawWriter:
         ``downtime``), so appending one first is still recommended.
 
         A record longer than ``max_record_bytes`` that an earlier writer stored with a larger
-        limit is kept. Give readers, sealers and manifests the larger limit.
+        limit is kept if a flush confirmed it. Past the last confirmed flush it counts as
+        damaged and is cut with every line after it, also with ``unflushed="keep"``. Give
+        readers, sealers and manifests the larger limit.
         """
         if unflushed not in ("trim", "keep"):
             raise ValueError('unflushed must be "trim" or "keep"')
@@ -721,6 +723,9 @@ class RawWriter:
                 seq_block,
                 floor=max(self.recovery.max_seq, prev_seq or 0) + 1,
             )
+            # Lost state files can bring back numbers that a range holds. From here on they
+            # stand for events, so a manifest must not explain them away.
+            forget_restart_skips(self.raw_dir, self.seq.upcoming)
             if usable_seq is not None:
                 # Written before this writer can store an event, so a manifest that sees the
                 # jump in seq also knows that the numbers before it were never confirmed.
@@ -1052,6 +1057,14 @@ def record_restart_skip(raw_dir: Path, first: int, last: int) -> None:
     ranges = [r for r in ranges if r[0] < first or r[1] > last]
     ranges.append([first, last])
     atomic_write_json(restart_skips_path(raw_dir), {"ranges": sorted(ranges)}, indent=None)
+
+
+def forget_restart_skips(raw_dir: Path, first: int) -> None:
+    """Durably drop the numbers from ``first`` on from ``raw_dir/.restart_skips.json``."""
+    ranges = read_restart_skips(raw_dir)
+    kept = [[lo, min(hi, first - 1)] for lo, hi in ranges if lo < first]
+    if kept != ranges:
+        atomic_write_json(restart_skips_path(raw_dir), {"ranges": kept}, indent=None)
 
 
 def write_marker(path: Path, seq: int, t: int, *, file_ends: dict[str, int] | None = None) -> None:

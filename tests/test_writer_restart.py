@@ -101,6 +101,40 @@ def test_events_lost_around_a_restart_are_still_missing(tmp_path: Path) -> None:
     assert found["missing_seq"] == [[2, 2], [101, 101]] and found["restart_skips"] == [[3, 100]]
 
 
+@pytest.mark.parametrize("lost", ["seq_hwm", "everything"])
+def test_a_range_does_not_hide_events_that_use_its_numbers_again(tmp_path: Path, lost: str) -> None:
+    clock = FakeClock(T0)
+    with writer(tmp_path, clock) as w:
+        for n in (1, 2):
+            w.append("trades", "BTC", {"p": n})
+    with writer(tmp_path, clock):  # stores nothing
+        pass
+    assert read_restart_skips(tmp_path / "raw") == [[3, 100]]
+    for path in (tmp_path / "state").iterdir():
+        if lost == "everything" or path.name == lost:
+            path.unlink()
+    with writer(tmp_path, clock) as w:
+        assert [w.append("trades", "BTC", {"p": n}).seq for n in range(3, 9)] == [3, 4, 5, 6, 7, 8]
+        w.close_all()
+    assert read_restart_skips(tmp_path / "raw") == []
+    path = RawFileId(DAY, "00", "trades", "BTC").closed_path(tmp_path / "raw")
+    lines = path.read_bytes().splitlines(keepends=True)
+    path.chmod(0o644)
+    path.write_bytes(b"".join(line for line in lines if not line.startswith(b'{"seq":5,')))
+    found = completeness(tmp_path)
+    assert not found["complete"]
+    assert found["missing_seq"] == [[5, 5]] and found["restart_skips"] == []
+
+
+def test_a_range_keeps_the_numbers_below_the_new_start(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    for first, last in ([3, 100], [150, 200], [250, 300]):
+        writer_module.record_restart_skip(raw, first, last)
+    writer_module.forget_restart_skips(raw, 180)
+    assert read_restart_skips(raw) == [[3, 100], [150, 179]]
+
+
 @pytest.mark.parametrize("content", [None, "", "[]"])
 def test_nothing_is_recorded_without_a_usable_marker(tmp_path: Path, content: str | None) -> None:
     clock = FakeClock(T0)
@@ -174,6 +208,27 @@ def test_an_unconfirmed_long_record_is_still_cut(tmp_path: Path) -> None:
         with writer(tmp_path, clock, max_record_bytes=SMALL) as w:
             assert w.recovery.max_seq == 1
         assert path.read_bytes() == whole[:first]
+
+
+def test_keep_cuts_an_unconfirmed_long_record_too(tmp_path: Path) -> None:
+    """The README says so: only a flush makes a record over the new limit safe."""
+    clock = FakeClock(T0)
+    w = writer(tmp_path, clock, max_record_bytes=LARGE)
+    w.append("t", "k", {"n": 1})
+    w.flush()
+    marker = tmp_path / "state" / "flushed.json"
+    confirmed = marker.read_bytes()
+    w.append("t", "k", {"blob": "x" * 5_000})
+    w.append("t", "k", {"n": 3})
+    w.close()
+    path = RawFileId(DAY, "00", "t", "k").part_path(tmp_path / "raw")
+    whole = path.read_bytes()
+    for limit, left in ((LARGE, whole), (SMALL, whole[: whole.index(b"\n") + 1])):
+        marker.write_bytes(confirmed)
+        path.write_bytes(whole)
+        with writer(tmp_path, clock, max_record_bytes=limit, unflushed="keep"):
+            pass
+        assert path.read_bytes() == left
 
 
 @pytest.mark.parametrize("chunk_size", [1, 7, 256, 1 << 20])

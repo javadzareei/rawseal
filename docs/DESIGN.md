@@ -18,7 +18,7 @@ Every event receives a strictly increasing integer `seq`. To avoid an `fsync` on
 - Within a single writer process run, `seq` is contiguous (`k, k+1, k+2, ...`).
 - After a clean restart or crash (`SIGKILL`), the writer resumes at `max(seq_hwm, recovered_max_seq + 1, flushed_seq + 1)`.
 - Unused numbers from the previous process's block appear as a jump immediately before a restart marker event (for example `{"event": "writer_start"}`). Daily manifests classify those jumps as `restart_skips` rather than `missing_seq`.
-- The event is not needed for that. With a usable `flushed.json`, a starting writer adds `[last confirmed or recovered seq + 1, next seq - 1]` to `raw/.restart_skips.json` before it can store an event, and manifests report a jump inside such a range as `restart_skips` too. The range ends below the new writer's first number and starts above everything a flush confirmed, so an event that is lost later is still `missing_seq`.
+- The event is not needed for that. With a usable `flushed.json`, a starting writer adds `[last confirmed or recovered seq + 1, next seq - 1]` to `raw/.restart_skips.json` before it can store an event, and manifests report a jump inside such a range as `restart_skips` too. The range ends below the new writer's first number and starts above everything a flush confirmed, so an event that is lost later is still `missing_seq`. When the state files were lost and a writer starts at a lower number again, it first cuts every recorded range at that number, because those numbers now stand for events.
 
 ### 2. Non-decreasing receive time (`t`)
 

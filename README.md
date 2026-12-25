@@ -272,8 +272,10 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
 - **Record size**: The default maximum JSONL record length is 16 MiB, excluding the newline.
   Configure it consistently for writers, readers, sealers, and manifest scans through
   `max_record_bytes` or the corresponding CLI flag. A writer opened with a smaller limit than
-  before keeps the longer records that are already stored and applies the limit to new ones;
-  readers, sealers and manifests still need the larger limit for them.
+  before keeps the longer records that a flush confirmed and applies the limit to new ones;
+  readers, sealers and manifests still need the larger limit for them. A longer record past the
+  last confirmed flush is cut like a damaged one, with every line after it. That is also so with
+  `unflushed="keep"`: to keep such records after a crash, start once with the old limit first.
 - **Finalized days**: A final manifest requires an elapsed UTC day and a fully sealed inventory.
   It creates a durable fence against new hour files for that day. Use `manifest --provisional`
   to inspect a day that is still active. The provisional snapshot has its own filename, is
