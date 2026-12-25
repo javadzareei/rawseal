@@ -147,40 +147,16 @@ unterminated tail. Event readers still skip blank lines.
 
 ## Storage layout and lifecycle
 
-```text
-<store>/
-  state/
-    writer.lock          # exclusive flock held by the single active RawWriter
-    seq_hwm              # durably persisted upper bound of the reserved seq block
-    flushed.json         # {"seq": ..., "t": ...} durable flush horizon for TailReader
-  raw/
-    .sealer.lock         # exclusive flock held by the single active seal_pending() pass
-    .crash_gaps.json     # seq ranges kept past a crashed flush (RawWriter(unflushed="keep") only)
-    .YYYY-MM-DD.publication.lock  # serializes final publication with the creation of hour files
-    .YYYY-MM-DD.finalized # durable fence against creating new files for that day
-    {stream}/{key}/{YYYY-MM-DD}/
-      {HH}.jsonl.part    # open UTC hour: uncompressed, append-only
-      {HH}.jsonl         # closed UTC hour: read-only (0444), ready to seal
-      {HH}.jsonl.zst     # sealed UTC hour: single-frame zstd with checksum (0444)
-      {HH}.seal.json     # per-hour metadata and SHA-256 digests (0444)
-  manifests/
-    {YYYY-MM-DD}.json        # immutable daily manifest chained to previous day
-    {YYYY-MM-DD}.json.sha256 # SHA-256 digest of the manifest file
-    {YYYY-MM-DD}.provisional.json # optional snapshot outside the finalized chain
-```
+Every file the writer and sealer leave behind — state files, locks, hour files and their
+endings, the daily manifests — is listed and described in
+[Store format](https://github.com/javadzareei/rawseal/blob/main/docs/FORMAT.md), together
+with every field of every file and a step-by-step day check with standard tools. Lifecycle:
+an hour moves `.part` (open, append-only) → `.jsonl` (closed, read-only) → `.jsonl.zst`
+with its `.seal.json` (sealed, read-only); manifests are published once a UTC day has
+ended and never change afterwards.
 
-Record envelope (compact UTF-8 JSON, one object per line):
-
-```json
-{"seq":1,"t":1768435200000,"stream":"telemetry","key":"sensor-a","payload":{"temp_c":20.0},"meta":{"source":"synthetic-sim"}}
-```
-
-- `seq`: strictly increasing global integer sequence number.
-- `t`: non-decreasing UTC receive time in integer milliseconds since the Unix epoch.
-- `stream`: stream name matching `[a-z0-9_-]{1,64}`.
-- `key`: partition key matching `[A-Za-z0-9._:@+-]{1,128}` (cannot be `.` or `..`).
-- `payload`: any JSON-serializable value (`dict`, `str`, `list`, number, `bool`, or `null`).
-- `meta`: optional JSON object with transport or encoding metadata (omitted when `None`).
+Record envelope and every file's fields are specified in the format page —
+everything a program needs to read and check a store without rawseal's code.
 
 ## CLI reference
 
@@ -307,6 +283,7 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
 ## Documentation
 
 - [Architecture and durability invariants](https://github.com/javadzareei/rawseal/blob/main/docs/DESIGN.md)
+- [Store format: every file, field and hash](https://github.com/javadzareei/rawseal/blob/main/docs/FORMAT.md)
 - [Roadmap and good first issues](https://github.com/javadzareei/rawseal/blob/main/ROADMAP.md)
 - [Contributing guidelines](https://github.com/javadzareei/rawseal/blob/main/CONTRIBUTING.md)
 - [Security policy](https://github.com/javadzareei/rawseal/blob/main/SECURITY.md)
