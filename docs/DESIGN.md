@@ -105,7 +105,7 @@ If a crash occurs at any step, the next `seal_pending()` call repairs it:
    - actual decompressed `lines`, `content_bytes`, `content_sha256`, `first_seq`, `last_seq`, `first_t`, and `last_t` match `.seal.json` (recording verified values in manifest entries and flagging mismatches as problems),
    - zero duplicate `seq`, zero out-of-order `seq`, zero unexpected `missing_seq` gaps (allowing gaps only at configured restart events and inside ranges recorded in `raw/.restart_skips.json`, reported as `restart_skips`, and inside ranges recorded in `raw/.crash_gaps.json`, reported as `crash_skips`),
    - recorder downtime: for each restart event, `downtime` records the time from the last event before it (on this day or in the previous manifest) to the restart itself, and `downtime_ms` adds them up. Downtime does not make a day incomplete, because nothing was lost from what was recorded, but it shows when nothing was being recorded,
-   - zero backward `t` jumps and all timestamps inside the UTC day,
+   - zero backward `t` jumps and all timestamps inside the UTC day (a file with events outside it gets one problem line with their count and the first and last `seq`),
    - presence of any caller-configured `required_streams` in every active hour (an empty day with non-empty `required_streams` is marked `complete=False`; an empty day without `required_streams` produces a valid 0-file manifest),
    - per-stream volume metrics (`events_per_s_avg`, `peak_hour`, `p99`, `max`, compression ratio).
 4. Atomically writes immutable `manifests/{DAY}.json` (`0444`) and `manifests/{DAY}.json.sha256` (`0444`) via unique temp files.
