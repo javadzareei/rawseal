@@ -80,7 +80,16 @@ def store(tmp_path_factory: pytest.TempPathFactory) -> dict:
             # The restart event and its fresh seq block land in the second day.
             assert man["completeness"]["restarts"], "no restart detected in the fixture"
             assert man["completeness"]["restart_skips"], "restart did not explain the seq gap"
-    return {"store": store, "day": "2026-01-15"}
+
+    # Adopt one orphan hour: drop its seal.json and rebuild it with --adopt-orphans, so
+    # the adopted seal.json variant that FORMAT.md describes is covered by the test too.
+    victim = sorted((store / "raw").rglob("*.seal.json"))[0]
+    victim.unlink()
+    report = seal_pending(store / "raw", clock=clock2, adopt_orphans=True)
+    assert not report.errors, report.errors
+    adopted_meta = json.loads(victim.read_text(encoding="utf-8"))
+    assert adopted_meta.get("adopted") is True, "no adopted seal.json in the fixture"
+    return {"store": store, "day": "2026-01-15", "adopted_meta": adopted_meta}
 
 
 def _real_fields(obj: dict) -> set[str]:
@@ -98,10 +107,11 @@ def test_doc_and_real_files_agree(store: dict) -> None:
     record = json.loads(text.splitlines()[0])
 
     seal_meta = json.loads(next(s.rglob("*.seal.json")).read_text(encoding="utf-8"))
+    adopted_meta = store["adopted_meta"]
     manifest = json.loads((s / "manifests" / "2026-01-16.json").read_text(encoding="utf-8"))
     real = {
         "record": _real_fields(record),
-        "seal.json": _real_fields(seal_meta),
+        "seal.json": _real_fields(seal_meta) | _real_fields(adopted_meta),
         "manifest": _real_fields(manifest),
         "files[]": _real_fields(manifest["files"][0]),
         "totals": _real_fields(manifest["totals"]),
@@ -111,6 +121,8 @@ def test_doc_and_real_files_agree(store: dict) -> None:
 
     for section, fields in real.items():
         documented = _documented(section)
+        if section == "seal.json" and '"adopted": true' in DOC:
+            documented |= {"adopted"}  # prose note, not a table row
         extra = fields - documented
         missing = documented - fields
         assert not extra, f"field(s) {sorted(extra)} in a real {section} but not in FORMAT.md"

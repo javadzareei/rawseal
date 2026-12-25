@@ -7,23 +7,35 @@ says what is in each file. The folder tree and the life of an hour file are in t
 
 All timestamps are integer UTC milliseconds since the Unix epoch (`t`, `first_t`, `last_t`,
 `sealed_at`, `created_at`, and the `from_t`/`to_t` of a downtime entry). All hashes are
-hexadecimal SHA-256 digests. All files the writer or sealer leaves behind are read-only
-(mode 0444); only the writer's own state files are writable.
+hexadecimal SHA-256 digests. Archive files (`.jsonl`, `.jsonl.zst`, `.seal.json`,
+manifests, `.finalized`) are read-only (mode 0444). Writable are the open hour file
+(`{HH}.jsonl.part`), the state files the writer updates (`state/seq_hwm`,
+`state/flushed.json`) and the lock files, which only carry an `flock`:
+`state/writer.lock`, `raw/.writer.lock`, `raw/.sealer.lock` and
+`raw/.YYYY-MM-DD.publication.lock`.
 
 ## Folders and names
 
 ```text
 <store>/
   state/
-    writer.lock       flock held by the single active writer
+    writer.lock       flock held by the writer of this state directory
     seq_hwm           durable upper bound of the reserved sequence-number block
-    flushed.json      {"seq": ..., "t": ...} durable flush horizon
+    flushed.json      durable flush horizon: {"seq": ..., "t": ..., "file_ends": {...}}
   raw/
+    .writer.lock      flock allowing one RawWriter per raw directory
+    .sealer.lock      flock held by the single active seal_pending() pass
+    .YYYY-MM-DD.publication.lock  serializes final publication with hour-file creation
+    .YYYY-MM-DD.finalized   durable fence against creating new files for that day
+    .crash_gaps.json  seq ranges kept past a crashed flush (only in unflushed="keep" mode)
     {stream}/{key}/{YYYY-MM-DD}/
       {HH}.jsonl.part     open UTC hour, uncompressed JSON Lines, append-only
       {HH}.jsonl          closed UTC hour, uncompressed, read-only, ready to seal
       {HH}.jsonl.zst      sealed UTC hour, one zstd frame with checksum, read-only
       {HH}.seal.json      per-hour metadata and digests, read-only
+      {HH}.jsonl.part.orphan    a .part file the next writer found older than the
+                          flush marker; renamed aside, kept for inspection
+      {HH}.seal.json.lost       set aside when the sealed file itself is gone
   manifests/
     {YYYY-MM-DD}.json         immutable daily manifest, chained to the previous day
     {YYYY-MM-DD}.json.sha256  digest of the manifest file
@@ -49,7 +61,7 @@ line, each terminated by `\n`:
 
 | Field | Type | Missing | Meaning |
 |---|---|---|---|
-| `seq` | integer | no | Global sequence number. Strictly increasing in receive order; no gaps inside one stream's flushed data. |
+| `seq` | integer | no | Global sequence number, strictly increasing in receive order. The numbers are global, not per stream: a stream's own `seq` values jump whenever another stream writes in between — that is not a gap. |
 | `t` | integer | no | UTC receive time in milliseconds. Non-decreasing within a file. |
 | `stream` | string | no | Stream name, `[a-z0-9_-]{1,64}`. |
 | `key` | string | no | Partition key, `[A-Za-z0-9._:@+-]{1,128}`, not `.` or `..`. |
@@ -85,6 +97,12 @@ Written when an hour is sealed; it describes the `.jsonl.zst` next to it.
 
 `content_sha256` is over the uncompressed bytes, `zst_sha256` over the compressed bytes.
 Both are checked again when the daily manifest is built.
+
+After `rawseal seal --adopt-orphans` has rebuilt a `seal.json` whose original was lost,
+that file additionally carries `"adopted": true`, and its `level` and `window_log` are
+`null` — the compression parameters cannot be read back from the compressed file alone.
+Its content hash, line count and `seq`/`t` bounds describe what is on disk now and were
+never compared with the original data.
 
 ## The daily manifest
 
@@ -148,7 +166,7 @@ it somewhere outside the store if you need to detect a removed newest manifest.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `complete` | bool | False if any counter or problem below is non-empty. |
+| `complete` | bool | False if any of `duplicates`, `out_of_order`, `missing_seq`, `t_backwards`, `missing_required_hours` or `problems` is non-empty/non-zero. `restarts`, `restart_skips`, `crash_skips` and `downtime` do not make a day incomplete — they are explained history. |
 | `duplicates` | integer | Events seen more than once across the day's files. |
 | `out_of_order` | integer | Events whose `seq` is below the running maximum. |
 | `missing_seq` | array | `[first, last]` pairs of sequence ranges never written and never explained. |
@@ -161,8 +179,9 @@ it somewhere outside the store if you need to detect a removed newest manifest.
 | `missing_required_hours` | object | Streams with hours that have no sealed file, when required streams were configured. |
 | `problems` | array | Human-readable problems found while scanning, one string each. |
 
-A restart explains the sequence gap it causes: a gap right after a `restarts` entry is in
-`restart_skips` and is not a loss. A gap with no restart behind it is a real hole and lands
+A restart explains the sequence gap it causes: the skipped range sits immediately **before**
+a `restarts` entry (the fresh writer block starts at that entry's `seq`) and is listed in
+`restart_skips`, not a loss. A gap with no restart behind it is a real hole and lands
 in `missing_seq`, unless the crashed writer had left those lines unconfirmed and the store
 runs in `keep` mode, which puts them in `crash_skips`.
 
@@ -210,26 +229,38 @@ sha256sum -c "$DAY.json.sha256"
 #    Does not prove: that the previous manifest was not replaced together with this one
 #    (a whole chain rewritten in order stays self-consistent; step 1 per day from an
 #    outside copy of the digests closes that).
-jq -r '.prev.day, .prev.sha256' "$DAY.json"
-sha256sum "$(jq -r '.prev.day' "$DAY.json").json"
+#    The first manifest of a store has "prev": null; skip the comparison for it.
+if [ "$(jq -r '.prev // "null"' "$DAY.json")" != "null" ]; then
+  PREV=$(jq -r '.prev.day' "$DAY.json")
+  test "$(sha256sum "$PREV.json" | cut -d' ' -f1)" = "$(jq -r '.prev.sha256' "$DAY.json")"
+  echo "prev $PREV: OK"
+else
+  echo "first day: no previous manifest"
+fi
 
-# 3. Every sealed file matches the hashes in the manifest.
+# 3. Every sealed file matches the hash in the manifest. Compares, does not print.
 #    Proves: the compressed archive bytes are the ones the manifest describes.
-jq -r '.files[].path' "$DAY.json" | while read -r f; do sha256sum "$STORE/$f"; done
+cd "$STORE"
+jq -r '.files[] | "\(.sha256)  \(.path)"' "manifests/$DAY.json" | sha256sum -c
 
 # 4. Every hour decompresses cleanly and its uncompressed bytes match the content hash.
 #    Proves: the records can be read back and were not changed after sealing.
-jq -r '.files[].path' "$DAY.json" | while read -r f; do
-  zstd -t "$STORE/$f" \
-    && zstd -dc "$STORE/$f" | sha256sum
+jq -r '.files[] | "\(.content_sha256) \(.path)"' "manifests/$DAY.json" | while read -r want f; do
+  got=$(zstd -dc "$f" | sha256sum | cut -d' ' -f1)
+  if [ "$got" = "$want" ]; then echo "$f: OK"; else echo "$f: DIFFERENT"; exit 1; fi
 done
 
-# 5. The record counts and sequence bounds agree with the manifest.
-#    Proves: no whole hour file is missing or doubled, and no line was added or removed
-#    after the manifest was built.
-jq -r '.files[].path' "$DAY.json" | while read -r f; do
-  zstd -dc "$STORE/$f" | wc -l
-  zstd -dc "$STORE/$f" | jq -s '.[0].seq, .[-1].seq'
+# 5. Record counts and sequence bounds agree with the manifest.
+#    Proves: no line was added to or removed from a manifest-listed hour after the
+#    manifest was built.
+#    Does not prove: that every hour file on disk is in the manifest — an hour file the
+#    manifest does not know about is not walked here. Compare the files below `raw/` with
+#    `.files[].path` (or use `rawseal verify`) to close that.
+jq -r '.files[] | "\(.lines) \(.first_seq) \(.last_seq) \(.path)"' "manifests/$DAY.json" |
+while read -r want_lines want_first want_last f; do
+  out=$(zstd -dc "$f" | jq -r -s '"\(length) \(.[0].seq) \(.[-1].seq)"')
+  if [ "$out" = "$want_lines $want_first $want_last" ]; then echo "$f: OK"
+  else echo "$f: DIFFERENT ($out, expected $want_lines $want_first $want_last)"; exit 1; fi
 done
 
 # 6. The day as a whole has no unexplained holes.
@@ -238,7 +269,7 @@ done
 jq -e '.completeness.complete and
        (.completeness.duplicates == 0) and (.completeness.out_of_order == 0) and
        (.completeness.missing_seq == []) and (.completeness.t_backwards == 0) and
-       (.completeness.problems == [])' "$DAY.json"
+       (.completeness.problems == [])' "manifests/$DAY.json"
 ```
 
 What checking cannot see from the store alone: a removed newest manifest (step 2 links
