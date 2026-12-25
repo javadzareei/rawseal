@@ -39,7 +39,7 @@ Leave a comment on the issue before starting so two people don't work on the sam
 ## Features
 
 - **Crash-safe append-only writer (`RawWriter`)**: single-instance `fcntl.flock` (`state/writer.lock` and `raw/.writer.lock`), closed-writer guards, serialized `flush()`/`flush_async()`, buffered `O_APPEND` writes with `fsync`, automatic partial-line truncation on restart, and strict non-decreasing receive timestamps.
-- **Block-allocated global sequence (`SeqAllocator`)**: strictly increasing `seq` across crashes and restarts; unused numbers from a previous block are skipped on restart and accounted for in daily manifests.
+- **Block-allocated global sequence (`SeqAllocator`)**: strictly increasing `seq` across crashes and restarts; unused numbers from a previous block are skipped on restart and reported as `restart_skips` in daily manifests, with or without a restart event.
 - **Durable flush horizon (`TailReader`)**: live consumers merge streams in exact global `seq` order up to `state/flushed.json` and stream sealed `.jsonl.zst` files incrementally in bounded memory without scanning empty calendar ranges.
 - **Verify-by-decompression sealer (`seal_pending`)**: single-instance `fcntl.flock` (`raw/.sealer.lock`), full JSON-object validation per line before sealing, Zstandard LDM (`zstd -19 --long=27` by default), verify-by-decompression SHA-256 and byte-length checks, symlink-safe locking, per-hour `.seal.json` sidecars, and crash repair.
 - **Hash-chained daily manifests (`build_manifest`, `verify_chain`, `verify_files`)**: verifies every sealed file's content and compressed SHA-256 against decompressed bytes, checks sequence continuity and timestamp monotonicity, rejects backfilling older days or prefix truncation by default, and chains each day to the previous manifest's SHA-256.
@@ -156,6 +156,7 @@ unterminated tail. Event readers still skip blank lines.
   raw/
     .sealer.lock         # exclusive flock held by the single active seal_pending() pass
     .crash_gaps.json     # seq ranges kept past a crashed flush (RawWriter(unflushed="keep") only)
+    .restart_skips.json  # seq ranges that earlier writers reserved and never confirmed
     .YYYY-MM-DD.publication.lock  # serializes final publication with the creation of hour files
     .YYYY-MM-DD.finalized # durable fence against creating new files for that day
     {stream}/{key}/{YYYY-MM-DD}/
@@ -253,6 +254,12 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
   keep them instead: the writer records the range in `raw/.crash_gaps.json`, and manifests list
   holes inside it as `crash_skips` rather than `missing_seq`, so the day still counts as
   complete. Nothing is cut or recorded when `flushed.json` is missing or unusable.
+- **Restarts**: a new `RawWriter` records the numbers that the previous one reserved and never
+  confirmed in `raw/.restart_skips.json`, so manifests list that jump as `restart_skips` and the
+  day stays complete. Still append a restart event first, as in the example above
+  (`control_payload("writer_start")`): only that event tells a manifest when the writer started
+  again, for `restarts` and `downtime`. When `flushed.json` is missing or unusable, nothing is
+  recorded, and without a restart event the jump is reported as `missing_seq`.
 - **Damaged bytes after a power cut**: if a line after the last confirmed flush cannot be read, the
   next `RawWriter` cuts the file before that line, logs a warning with the file name and reports
   `damaged_bytes` in `RawWriter.recovery.files`. Damage to a confirmed line is never cut away:
@@ -264,7 +271,11 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
   new appends during their final flush. After a successful `close_all()`, later hour files can open.
 - **Record size**: The default maximum JSONL record length is 16 MiB, excluding the newline.
   Configure it consistently for writers, readers, sealers, and manifest scans through
-  `max_record_bytes` or the corresponding CLI flag.
+  `max_record_bytes` or the corresponding CLI flag. A writer opened with a smaller limit than
+  before keeps the longer records that a flush confirmed and applies the limit to new ones;
+  readers, sealers and manifests still need the larger limit for them. A longer record past the
+  last confirmed flush is cut like a damaged one, with every line after it. That is also so with
+  `unflushed="keep"`: to keep such records after a crash, start once with the old limit first.
 - **Finalized days**: A final manifest requires an elapsed UTC day and a fully sealed inventory.
   It creates a durable fence against new hour files for that day. Use `manifest --provisional`
   to inspect a day that is still active. The provisional snapshot has its own filename, is

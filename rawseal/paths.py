@@ -134,10 +134,24 @@ def crash_gaps_path(raw_dir: Path) -> Path:
     return Path(raw_dir) / ".crash_gaps.json"
 
 
+def restart_skips_path(raw_dir: Path) -> Path:
+    """Return the record of ``seq`` ranges that earlier writers reserved and never confirmed."""
+    return Path(raw_dir) / ".restart_skips.json"
+
+
 def read_crash_gaps(raw_dir: Path) -> list[list[int]]:
     """Return the valid ``[first, last]`` seq ranges in ``raw_dir/.crash_gaps.json``, sorted."""
+    return _read_ranges(crash_gaps_path(raw_dir))
+
+
+def read_restart_skips(raw_dir: Path) -> list[list[int]]:
+    """Return the valid ``[first, last]`` seq ranges in ``raw_dir/.restart_skips.json``, sorted."""
+    return _read_ranges(restart_skips_path(raw_dir))
+
+
+def _read_ranges(path: Path) -> list[list[int]]:
     try:
-        data = json.loads(crash_gaps_path(raw_dir).read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
     ranges = data.get("ranges") if isinstance(data, dict) else None
