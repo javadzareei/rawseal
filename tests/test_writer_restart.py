@@ -187,48 +187,41 @@ def test_long_records_of_an_earlier_hour(tmp_path: Path, close_all: bool) -> Non
     assert completeness(tmp_path)["complete"]
 
 
-def test_an_unconfirmed_long_record_is_still_cut(tmp_path: Path) -> None:
-    clock = FakeClock(T0)
-    w = writer(tmp_path, clock, max_record_bytes=LARGE)
+def store_unconfirmed_long_record(root: Path, clock: FakeClock) -> tuple[Path, Path]:
+    """Confirm seq 1, store a long seq 2 and a seq 3; return the older marker and the file."""
+    w = writer(root, clock, max_record_bytes=LARGE)
     w.append("t", "k", {"n": 1})
     w.flush()
-    marker = tmp_path / "state" / "flushed.json"
+    marker = root / "state" / "flushed.json"
     confirmed = marker.read_bytes()
     w.append("t", "k", {"blob": "x" * 5_000})
     w.append("t", "k", {"n": 3})
     w.close()
-    path = RawFileId(DAY, "00", "t", "k").part_path(tmp_path / "raw")
+    marker.write_bytes(confirmed)
+    return marker, RawFileId(DAY, "00", "t", "k").part_path(root / "raw")
+
+
+@pytest.mark.parametrize("older_marker", [False, True])
+def test_an_unconfirmed_long_record_is_still_cut(tmp_path: Path, older_marker: bool) -> None:
+    clock = FakeClock(T0)
+    marker, path = store_unconfirmed_long_record(tmp_path, clock)
+    if older_marker:  # without the confirmed size of the file
+        marker.write_text(json.dumps({"seq": 1, "t": T0}))
     whole = path.read_bytes()
-    first = whole.index(b"\n") + 1
-
-    # Once with the confirmed size of the file and once with a marker of an older version.
-    for text in (confirmed, json.dumps({"seq": 1, "t": T0}).encode()):
-        marker.write_bytes(text)
-        path.write_bytes(whole)
-        with writer(tmp_path, clock, max_record_bytes=SMALL) as w:
-            assert w.recovery.max_seq == 1
-        assert path.read_bytes() == whole[:first]
+    with writer(tmp_path, clock, max_record_bytes=SMALL) as w:
+        assert w.recovery.max_seq == 1
+    assert path.read_bytes() == whole[: whole.index(b"\n") + 1]
 
 
-def test_keep_cuts_an_unconfirmed_long_record_too(tmp_path: Path) -> None:
+@pytest.mark.parametrize("limit", [LARGE, SMALL])
+def test_keep_cuts_an_unconfirmed_long_record_too(tmp_path: Path, limit: int) -> None:
     """The README says so: only a flush makes a record over the new limit safe."""
     clock = FakeClock(T0)
-    w = writer(tmp_path, clock, max_record_bytes=LARGE)
-    w.append("t", "k", {"n": 1})
-    w.flush()
-    marker = tmp_path / "state" / "flushed.json"
-    confirmed = marker.read_bytes()
-    w.append("t", "k", {"blob": "x" * 5_000})
-    w.append("t", "k", {"n": 3})
-    w.close()
-    path = RawFileId(DAY, "00", "t", "k").part_path(tmp_path / "raw")
+    _, path = store_unconfirmed_long_record(tmp_path, clock)
     whole = path.read_bytes()
-    for limit, left in ((LARGE, whole), (SMALL, whole[: whole.index(b"\n") + 1])):
-        marker.write_bytes(confirmed)
-        path.write_bytes(whole)
-        with writer(tmp_path, clock, max_record_bytes=limit, unflushed="keep"):
-            pass
-        assert path.read_bytes() == left
+    with writer(tmp_path, clock, max_record_bytes=limit, unflushed="keep"):
+        pass
+    assert path.read_bytes() == (whole if limit == LARGE else whole[: whole.index(b"\n") + 1])
 
 
 @pytest.mark.parametrize("chunk_size", [1, 7, 256, 1 << 20])
