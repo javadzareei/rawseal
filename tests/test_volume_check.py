@@ -141,3 +141,44 @@ def test_cli_expect_low_volume_flag(tmp_path: Path) -> None:
     assert cli_main([
         "verify", "--store", str(store), "--min-volume-ratio", "0.5", "--expect-low-volume", "bad-day",
     ]) == 2
+
+
+def test_a_baseline_day_with_one_line_counts(tmp_path: Path) -> None:
+    _write(tmp_path, "2026-01-01", {"trades": 1})
+    _write(tmp_path, "2026-01-02", {"trades": 101})
+    # The median of 1 and 101 is 51, so 40 lines are enough. Without the 1 it would be 101.
+    today = _write(tmp_path, "2026-01-03", {"trades": 40})
+    assert verify_volume(tmp_path, "2026-01-03", today, min_ratio=0.5) == []
+
+
+@pytest.mark.parametrize(("min_ratio", "enough"), [(0.5, 5), (1, 10)])
+def test_a_day_exactly_at_the_limit_passes(tmp_path: Path, min_ratio: float, enough: int) -> None:
+    for day in ("2026-01-01", "2026-01-02", "2026-01-03"):
+        _write(tmp_path, day, {"trades": 10})
+    at_limit = _write(tmp_path, "2026-01-04", {"trades": enough})
+    assert verify_volume(tmp_path, "2026-01-04", at_limit, min_ratio=min_ratio) == []
+    below = _write(tmp_path, "2026-01-04", {"trades": enough - 1})
+    assert len(verify_volume(tmp_path, "2026-01-04", below, min_ratio=min_ratio)) == 1
+
+
+def test_the_default_baseline_is_seven_days(tmp_path: Path) -> None:
+    # The seven days before the last one have the median 10. With one day more or one day less,
+    # there are as many days with 1000 as with 10, and the median is 505.
+    for i, n in enumerate((1000, 10, 10, 10, 10, 1000, 1000, 1000), start=1):
+        _write(tmp_path, f"2026-01-0{i}", {"trades": n})
+    today = _write(tmp_path, "2026-01-09", {"trades": 10})
+    assert verify_volume(tmp_path, "2026-01-09", today, min_ratio=0.5) == []
+    for days in (6, 8):
+        assert verify_volume(tmp_path, "2026-01-09", today, min_ratio=0.5, baseline_days=days) != []
+
+
+def test_days_on_both_sides_of_an_unreadable_manifest_count(tmp_path: Path) -> None:
+    _write(tmp_path, "2026-01-01", {"trades": 100})
+    (tmp_path / "2026-01-02.json").write_text("{not json")
+    _write(tmp_path, "2026-01-03", {"trades": 300})
+    today = _write(tmp_path, "2026-01-04", {"trades": 60})
+    # The median of 100 and 300 is 200. Either day alone gives another median.
+    assert verify_volume(tmp_path, "2026-01-04", today, min_ratio=0.5) == [
+        "2026-01-04: baseline manifest 2026-01-02 is unreadable and was left out of the volume baseline",
+        "2026-01-04: stream trades has 60 lines, below 0.5 x the median 200 of the 2 earlier day(s)",
+    ]

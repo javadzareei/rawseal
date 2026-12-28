@@ -25,7 +25,7 @@ from typing import Any
 
 from . import __version__
 from .check import NS_PER_UNIT, TIME_UNITS, FileReport, check_files, iso_ns
-from .fsutil import InstanceLocked
+from .fsutil import InstanceLocked, LockFileError
 from .manifest import (
     DEFAULT_RESTART_EVENT,
     NotReady,
@@ -125,7 +125,7 @@ def _cmd_seal(args: argparse.Namespace) -> int:
             max_record_bytes=args.max_record_bytes,
             adopt_orphans=args.adopt_orphans,
         )
-    except InstanceLocked as exc:
+    except (InstanceLocked, LockFileError) as exc:
         if args.json:
             print(
                 json.dumps(

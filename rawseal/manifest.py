@@ -8,7 +8,8 @@ manifest's own SHA-256 digest.
 
 Completeness:
 * ``seq`` is contiguous within one writer run; jumps are permitted only immediately
-  before a restart event (unused numbers from a previous reserved sequence block).
+  before a restart event and inside the ranges that a restarted writer recorded (unused
+  numbers from a previous reserved sequence block).
 * Receive time ``t`` must never decrease along ``seq``.
 * Streams are discovered dynamically from the archive directory tree (or restricted via
   ``streams``). Callers may optionally pass ``required_streams`` to require at least one
@@ -41,6 +42,7 @@ from .paths import (
     finalized_day_path,
     list_files,
     read_crash_gaps,
+    read_restart_skips,
     validate_stream,
 )
 from .record import (
@@ -193,23 +195,23 @@ def _scan(
 def _split_gap(
     first: int,
     last: int,
-    crash_ranges: list[list[int]],
-    crash_skips: list[list[int]],
-    missing: list[list[int]],
+    ranges: list[list[int]],
+    inside: list[list[int]],
+    outside: list[list[int]],
 ) -> None:
-    """Split ``[first, last]``: parts inside recorded crash ranges go to ``crash_skips``."""
+    """Split ``[first, last]``: parts within the recorded ``ranges`` go to ``inside``."""
     pos = first
-    for lo, hi in crash_ranges:
+    for lo, hi in ranges:
         if hi < pos or lo > last:
             continue
         if lo > pos:
-            missing.append([pos, lo - 1])
-        crash_skips.append([max(pos, lo), min(hi, last)])
+            outside.append([pos, lo - 1])
+        inside.append([max(pos, lo), min(hi, last)])
         pos = min(hi, last) + 1
         if pos > last:
             return
     if pos <= last:
-        missing.append([pos, last])
+        outside.append([pos, last])
 
 
 def build_manifest(
@@ -372,10 +374,12 @@ def build_manifest(
     duplicates = 0
     out_of_order = 0
     t_backwards = 0
+    outside_day: dict[RawFileId, tuple[int, int, int]] = {}
     missing: list[list[int]] = []
     restart_skips: list[list[int]] = []
     crash_skips: list[list[int]] = []
     crash_ranges = read_crash_gaps(raw_dir)
+    restart_ranges = read_restart_skips(raw_dir)
     restarts: list[int] = []
     downtime: list[dict[str, int]] = []
     first_seq: int | None = None
@@ -400,7 +404,8 @@ def build_manifest(
             if 0 <= idx < 86400:
                 sec[idx] += 1
             else:
-                problems.append(f"{fid.rel_sealed()}: seq {seq_val} has t outside {day}")
+                count, first_outside, _ = outside_day.get(fid, (0, seq_val, seq_val))
+                outside_day[fid] = (count + 1, first_outside, seq_val)
             if restart_flag:
                 restarts.append(seq_val)
                 if prev_t is not None and t_val > prev_t:
@@ -416,7 +421,10 @@ def build_manifest(
                     if restart_flag:
                         restart_skips.append([prev_seq + 1, seq_val - 1])
                     else:
-                        _split_gap(prev_seq + 1, seq_val - 1, crash_ranges, crash_skips, missing)
+                        unexplained: list[list[int]] = []
+                        _split_gap(prev_seq + 1, seq_val - 1, crash_ranges, crash_skips, unexplained)
+                        for lo, hi in unexplained:
+                            _split_gap(lo, hi, restart_ranges, restart_skips, missing)
             if prev_t is not None and t_val < prev_t:
                 t_backwards += 1
             if first_seq is None:
@@ -424,6 +432,13 @@ def build_manifest(
             prev_seq = max(seq_val, prev_seq if prev_seq is not None else seq_val)
             prev_t = max(t_val, prev_t if prev_t is not None else t_val)
             last_seq, last_t = prev_seq, prev_t
+
+    # One line per file: a bad clock can put thousands of events outside the day.
+    for fid, (count, first_outside, last_outside) in outside_day.items():
+        problems.append(
+            f"{fid.rel_sealed()}: {count} event(s) have t outside {day} "
+            f"(seq {first_outside} to {last_outside})"
+        )
 
     entries: list[dict[str, Any]] = []
     per_stream: dict[str, dict[str, Any]] = {}

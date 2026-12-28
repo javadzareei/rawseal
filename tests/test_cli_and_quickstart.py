@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -403,6 +404,98 @@ def test_tail_rejects_zero_poll_interval_before_opening_reader(
     monkeypatch.setattr("rawseal.cli.TailReader", unexpected_reader)
     assert cli_main(["tail", "--store", str(tmp_path), "--follow", "--poll-interval", "0"]) == 2
     assert capsys.readouterr() == ("", "error: --poll-interval must be positive\n")
+
+
+@pytest.mark.parametrize("dangling", [False, True], ids=["existing-target", "dangling"])
+def test_lock_path_symlink_is_refused_and_target_untouched(tmp_path: Path, dangling: bool) -> None:
+    """A symlinked lock path is never opened through: the target keeps its bytes (or stays absent)."""
+    (tmp_path / "raw").mkdir()
+    victim = tmp_path / "victim.txt"
+    if not dangling:
+        victim.write_text("keep me\n", encoding="utf-8")
+    lock = tmp_path / "raw" / SEALER_LOCK_NAME
+    lock.symlink_to(victim)
+    with pytest.raises(OSError, match="refusing to follow a symlink"):
+        single_instance(lock)
+    if dangling:
+        assert not victim.exists()
+    else:
+        assert victim.read_text(encoding="utf-8") == "keep me\n"
+    assert lock.is_symlink()
+
+
+@pytest.mark.parametrize("json_output", [False, True], ids=["text", "json"])
+def test_seal_refuses_a_symlinked_lock_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], json_output: bool,
+) -> None:
+    """``rawseal seal`` exits 1 with a clear error instead of writing its pid through the symlink."""
+    (tmp_path / "raw").mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me\n", encoding="utf-8")
+    (tmp_path / "raw" / SEALER_LOCK_NAME).symlink_to(victim)
+    args = ["seal", "--store", str(tmp_path)]
+    if json_output:
+        args.append("--json")
+    assert cli_main(args) == 1
+    captured = capsys.readouterr()
+    output = json.loads(captured.out)["errors"][0] if json_output else captured.err
+    assert "refusing to follow a symlink" in output
+    assert victim.read_text(encoding="utf-8") == "keep me\n"
+
+
+def test_lock_file_is_reused_and_rewritten_with_the_current_pid(tmp_path: Path) -> None:
+    """An existing regular lock file is still taken, and its old content is replaced by our pid."""
+    lock = tmp_path / "raw" / SEALER_LOCK_NAME
+    lock.parent.mkdir()
+    lock.write_text("999999\nstale\n", encoding="utf-8")
+    with single_instance(lock):
+        assert lock.read_text(encoding="utf-8") == f"{os.getpid()}\n"
+
+
+def test_new_lock_file_mode_follows_the_umask(tmp_path: Path) -> None:
+    """A group-writable umask still gives a lock that another account in the group can take."""
+    lock = tmp_path / "raw" / SEALER_LOCK_NAME
+    old = os.umask(0o002)
+    try:
+        with single_instance(lock):
+            assert stat.S_IMODE(lock.stat().st_mode) == 0o664
+    finally:
+        os.umask(old)
+
+
+def test_seal_does_not_report_a_mid_run_error_as_a_lock_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An OSError after the lock is held is not turned into a report that says nothing was sealed."""
+    import rawseal.cli as cli
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk error")
+
+    monkeypatch.setattr(cli, "seal_pending", fail)
+    assert cli_main(["seal", "--store", str(tmp_path), "--json"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "disk error" in captured.err
+
+
+def test_lock_pid_is_synced_to_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pid written into a lock file is fsynced, not only flushed (#15)."""
+    import rawseal.fsutil as fsutil
+
+    synced: list[int] = []
+    real = fsutil.full_fsync
+
+    def recording_fsync(fd: int) -> None:
+        st = os.fstat(fd)
+        if stat.S_ISREG(st.st_mode):  # directory syncs from ensure_directory are not counted
+            synced.append(st.st_size)
+        real(fd)
+
+    monkeypatch.setattr(fsutil, "full_fsync", recording_fsync)
+    lock = tmp_path / "raw" / SEALER_LOCK_NAME
+    with single_instance(lock):
+        assert synced == [len(f"{os.getpid()}\n")]
 
 
 @pytest.mark.parametrize("level", [-131073, -999999, 23, 99])

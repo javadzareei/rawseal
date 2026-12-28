@@ -21,6 +21,10 @@ class InstanceLocked(RuntimeError):
     """Raised when another process already holds an exclusive instance lock."""
 
 
+class LockFileError(OSError):
+    """Raised when a lock file cannot be opened, for example because its path is a symlink."""
+
+
 def full_fsync(fd: int) -> None:
     """Flush ``fd`` to stable storage.
 
@@ -151,11 +155,19 @@ def single_instance(path: Path) -> IO[str]:
     """Acquire an exclusive non-blocking ``flock`` on ``path`` and return the open lock file.
 
     The kernel automatically releases the lock when the returned file is closed or the
-    holding process terminates, including after ``SIGKILL``.
+    holding process terminates, including after ``SIGKILL``. The lock path is opened without
+    following a symlink and must be a regular file, so taking a lock never writes elsewhere.
+    The holder's pid is written and synced to disk; it is informational only (the ``flock`` is
+    the lock), and a file left by a crash may still be empty.
     """
     path = Path(path)
     ensure_directory(path.parent)
-    fh = open(path, "a+", encoding="utf-8")  # noqa: SIM115
+    try:
+        # 0o666 less the umask, as open() does, so accounts that share a group can share a lock.
+        fd, _ = open_regular(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o666)
+    except OSError as exc:
+        raise LockFileError(exc.errno, exc.strerror, exc.filename) from exc
+    fh = os.fdopen(fd, "r+", encoding="utf-8")
     try:
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -166,6 +178,7 @@ def single_instance(path: Path) -> IO[str]:
         fh.truncate()
         fh.write(f"{os.getpid()}\n")
         fh.flush()
+        full_fsync(fh.fileno())
     except BaseException:
         fh.close()
         raise

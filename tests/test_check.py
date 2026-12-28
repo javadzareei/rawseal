@@ -387,3 +387,49 @@ def test_readme_example(tmp_path: Path, capsys: pytest.CaptureFixture[str], monk
     )).split()
     assert cli_main(["check", *args]) == 1
     assert capsys.readouterr().out == expected
+
+
+def test_the_place_of_a_byte_that_is_not_utf8_counts_from_one(tmp_path: Path) -> None:
+    path = tmp_path / "a"
+    # Six bytes, {"u":", stand before the bad one.
+    path.write_bytes(b'{"u":"ok"}\n{"u":"\xff"}\n\xff\n')
+    problems = _found(path)
+    assert [(kind, line) for kind, line, _ in problems] == [("not-json", 2), ("not-json", 3)]
+    assert problems[0][2] == "not valid JSON (not UTF-8 at byte 7)"
+    assert problems[1][2] == "not valid JSON (not UTF-8 at byte 1)"
+
+
+@pytest.mark.parametrize(
+    ("limit", "outside"),
+    [
+        # 0001-01-01T00:00:00Z is -62135596800, and the first accepted time is one day later.
+        (-62_135_596_800 + 86_400, -1),
+        # 9999-12-31T23:59:59Z is 253402300799, and the last accepted time is the start of that day.
+        (253_402_300_799 - 86_399, 1),
+    ],
+)
+def test_the_earliest_and_the_latest_time_are_accepted(tmp_path: Path, limit: int, outside: int) -> None:
+    path = _write(tmp_path / "a", {"E": limit})
+    report, = check_files([path], time_field="E", time_unit="s")
+    assert (report.problems, report.earliest_ns, report.latest_ns) == ([], limit * 10**9, limit * 10**9)
+    path = _write(tmp_path / "b", {"E": limit + outside})
+    assert [kind for kind, _, _ in _found(path, time_field="E", time_unit="s")] == ["bad-value"]
+
+
+def test_the_default_baseline_is_seven_files(tmp_path: Path) -> None:
+    # The seven files before the last one have the median 10. With one file more or one file less,
+    # there are as many files with 1000 lines as with 10, and the median is 505.
+    sizes = (1000, 10, 10, 10, 10, 1000, 1000, 1000, 10)
+    paths = [_write(tmp_path / str(i), *["{}"] * n) for i, n in enumerate(sizes)]
+    *_, last = check_files(paths, min_volume_ratio=0.5)
+    assert last.problems == []
+    for files in (6, 8):
+        *_, last = check_files(paths, min_volume_ratio=0.5, baseline_files=files)
+        assert [p.kind for p in last.problems] == ["low-volume"]
+
+
+def test_ten_problems_of_each_kind_are_listed_by_default(tmp_path: Path) -> None:
+    path = _write(tmp_path / "a", *[{}] * 12)
+    report, = check_files([path], seq_field="u")
+    assert [p.line for p in report.problems] == list(range(1, 11))
+    assert report.counts == {"no-field": 12}

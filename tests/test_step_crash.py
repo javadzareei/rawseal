@@ -69,12 +69,18 @@ CHILD = textwrap.dedent(
                     sys.stdout.write("stopped\\n")
                     sys.stdout.flush()
                     os._exit(9)
+                sys.stderr.write("step %%d injected: os.%%s\\n" %% (count[0], name))
+                sys.stderr.flush()
                 raise OSError(28, "No space left on device")
             return fn(*a, **k)
         return wrapper
 
     for _n, _f in real.items():
         setattr(os, _n, _wrap(_n, _f))
+    # The wrapper replaces os.link, so close_hour_file's
+    # ``os.link in os.supports_follow_symlinks`` must see the wrapper too, exactly as
+    # it sees the real os.link outside the test.
+    os.supports_follow_symlinks.add(os.link)
 
     from pathlib import Path
     from rawseal import DAY_MS, HOUR_MS, FakeClock, RawWriter, seal_pending
@@ -100,7 +106,11 @@ CHILD = textwrap.dedent(
                 store / "raw", level=3, window_log=20,
                 clock=FakeClock(day_start_ms("2026-01-15") + 2 * DAY_MS),
             )
-            assert not report.errors, report.errors
+            if report.errors:
+                for err in report.errors:
+                    sys.stderr.write("reported: %%s\\n" %% (err,))
+                sys.stderr.flush()
+                sys.exit(3)
     except OSError as exc:
         sys.stderr.write("reported: %%s: %%s\\n" %% (type(exc).__name__, exc))
         sys.stderr.flush()
@@ -158,7 +168,6 @@ def _reopen_seal_and_verify(store: Path, expect_payloads: list[int] | None) -> N
 
     # No closed hour is lost or doubled: one sealed file per (day, hour).
     sealed = sorted(raw.rglob("*.jsonl.zst"))
-    assert len(sealed) == len({p.relative_to(raw) for p in sealed})
     # A stop before the first step left nothing behind at all; verify the rest only
     # when something was written.
     if not sealed and not seqs and _flushed_seq(store) is None:
@@ -215,12 +224,17 @@ def _loop(phase: str, mode: str, expect_payloads: list[int] | None,
             assert run.returncode == 9, (step, run.returncode, run.stderr.decode()[-400:])
             assert "stopped" in run.stdout.decode()
         else:
-            # Rawseal deliberately tolerates some early OseErrors (a missing marker
-            # file reads as "nothing flushed yet"), so the child may finish. Any
-            # reported failure must be our ENOSPC, and recovery is checked either way.
-            if run.returncode == 3:
-                assert "No space left on device" in run.stderr.decode(), \
-                    run.stderr.decode()[-400:]
+            # The child reports every injected failure itself: it exits 3 and names the
+            # failing call and "No space left on device". The one exception is an
+            # injected os.mkdir for a folder that is there already:
+            # Path.mkdir(exist_ok=True) ignores the error, so the step finishes with 0
+            # and no error is ever reported.
+            err = run.stderr.decode()
+            if run.returncode == 0:
+                assert "injected: os.mkdir" in err, (step, err[-400:])
+            else:
+                assert run.returncode == 3, (step, run.returncode, err[-400:])
+                assert "No space left on device" in err, err[-400:]
         _reopen_seal_and_verify(store, expect_payloads)
 
 

@@ -28,6 +28,7 @@ manifests, `.finalized`) are read-only (mode 0444). Writable are the open hour f
     .YYYY-MM-DD.publication.lock  serializes final publication with hour-file creation
     .YYYY-MM-DD.finalized   durable fence against creating new files for that day
     .crash_gaps.json  seq ranges kept past a crashed flush (only in unflushed="keep" mode)
+    .restart_skips.json  seq ranges earlier writers reserved and never confirmed
     {stream}/{key}/{YYYY-MM-DD}/
       {HH}.jsonl.part     open UTC hour, uncompressed JSON Lines, append-only
       {HH}.jsonl          closed UTC hour, uncompressed, read-only, ready to seal
@@ -184,6 +185,19 @@ a `restarts` entry (the fresh writer block starts at that entry's `seq`) and is 
 `restart_skips`, not a loss. A gap with no restart behind it is a real hole and lands
 in `missing_seq`, unless the crashed writer had left those lines unconfirmed and the store
 runs in `keep` mode, which puts them in `crash_skips`.
+
+#### `raw/.restart_skips.json`
+
+Written by `RawWriter` at startup, before it can store an event. A writer that stopped
+before it confirmed an event leaves sequence numbers that the flush marker no longer
+matches; the next writer records the reserved-but-unconfirmed range there, as
+`{"ranges": [[first, last], ...]}` with sorted `[first, last]` integer pairs. Ranges the
+new writer itself covers are dropped, so the file never explains numbers that stand for
+real events. Daily manifests copy the surviving ranges into the manifest's
+`completeness.restart_skips` (also when no restart event such as `writer_start` follows —
+only that event gives a manifest the time of the restart). A range in
+`.restart_skips.json` that sits inside a day's covered span therefore explains a
+`missing_seq` hole as skipped history, exactly like a `restarts` entry does.
 
 ### `stats` (per stream)
 
