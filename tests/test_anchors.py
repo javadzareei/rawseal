@@ -168,6 +168,41 @@ def test_a_copy_inside_the_store_is_refused(store, tmp_path, capsys):
         assert "inside the store" in captured.err and captured.out == ""
 
 
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_hard_link_to_a_digest_in_the_store_is_refused(store, tmp_path, capsys, moved):
+    manifests = store / "manifests"
+    flags = ["--store", str(store)]
+    if moved:
+        manifests = manifests.rename(tmp_path / "elsewhere")
+        flags += ["--manifest-dir", str(manifests)]
+    inside = manifests / f"{DAYS[-1]}.json.sha256"
+    link = tmp_path / "saved.sha256"
+    os.link(inside, link)
+    assert main(["verify", *flags, "--anchors", str(link)]) == 2
+    captured = capsys.readouterr()
+    assert "hard link" in captured.err and "save a separate copy" in captured.err
+    assert captured.out == ""
+    # The same digest in a file of its own is accepted.
+    link.unlink()
+    shutil.copy(inside, link)
+    assert main(["verify", *flags, "--anchors", str(link)]) == 0
+
+
+def test_a_saved_copy_with_a_second_name_outside_the_store_is_accepted(store, tmp_path, capsys):
+    saved = _save(store, tmp_path / "saved.sha256", DAYS)
+    os.link(saved, tmp_path / "backup.sha256")
+    code, result = _verify(capsys, store, "--anchors", str(saved))
+    assert code == 0 and result["anchored_through"] == DAYS[-1]
+
+
+def test_a_missing_manifest_directory_is_still_reported_with_saved_digests(store, tmp_path, capsys):
+    saved = _save(store, tmp_path / "saved.sha256", DAYS)
+    shutil.rmtree(store / "manifests")
+    code, result = _verify(capsys, store, "--anchors", str(saved))
+    assert code == 1
+    assert any("manifest directory does not exist" in problem for problem in result["chain_problems"])
+
+
 @pytest.mark.parametrize(
     "text",
     [
