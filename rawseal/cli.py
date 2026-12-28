@@ -218,7 +218,21 @@ def _cmd_manifest(args: argparse.Namespace) -> int:
     return 0
 
 
-def _read_anchors(source: str, store_dirs: tuple[Path, ...]) -> list[tuple[str, str]]:
+def _is_listed_in(directory: Path, info: os.stat_result) -> bool:
+    """Whether the file behind ``info`` also has a name directly in ``directory``."""
+    if not directory.is_dir():
+        return False
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            try:
+                if os.path.samestat(entry.stat(follow_symlinks=False), info):
+                    return True
+            except FileNotFoundError:  # a temporary file of a manifest that is being written
+                continue
+    return False
+
+
+def _read_anchors(source: str, store_dirs: tuple[Path, ...], manifest_dir: Path) -> list[tuple[str, str]]:
     """Read saved manifest digests from a file, or from standard input for ``-``."""
     if source == "-":
         return parse_anchors(sys.stdin.read())
@@ -229,7 +243,13 @@ def _read_anchors(source: str, store_dirs: tuple[Path, ...]) -> list[tuple[str, 
             "so keep it somewhere else"
         )
     # Open the name as given: a pipe such as /dev/fd/63 has no resolved path that can be opened.
-    return parse_anchors(Path(source).read_text(encoding="utf-8"))
+    with Path(source).open(encoding="utf-8") as handle:
+        if _is_listed_in(manifest_dir, os.fstat(handle.fileno())):
+            raise ValueError(
+                f"{source} is the same file as one in {manifest_dir}, for example a hard link; whoever "
+                "can change the store can change it too, so save a separate copy"
+            )
+        return parse_anchors(handle.read())
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
@@ -269,7 +289,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     anchors: list[tuple[str, str]] = []
     if args.anchors is not None:
         try:
-            anchors = _read_anchors(args.anchors, (store, raw_dir, state_dir, manifest_dir))
+            anchors = _read_anchors(args.anchors, (store, raw_dir, state_dir, manifest_dir), manifest_dir)
         except (OSError, ValueError) as exc:
             print(f"error: --anchors: {exc}", file=sys.stderr)
             return 2
