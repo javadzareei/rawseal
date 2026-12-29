@@ -16,6 +16,7 @@ Maintainer: [@javadzareei](https://github.com/javadzareei)
   - [#6](https://github.com/javadzareei/rawseal/pull/6) docs: clarify that tail --limit reads from the start
 - [@AndresBarriosProgramacion26](https://github.com/AndresBarriosProgramacion26)
   - [#32](https://github.com/javadzareei/rawseal/pull/32) build: ship the PEP 561 typing marker
+  - [#122](https://github.com/javadzareei/rawseal/pull/122) fix: refuse symlinks when hashing and validate seq\_hwm digits
 - [@LetMeSleep8h](https://github.com/LetMeSleep8h)
   - [#33](https://github.com/javadzareei/rawseal/pull/33) Take the raw byte count from the open file when sealing
   - [#34](https://github.com/javadzareei/rawseal/pull/34) Report the record limit separately from decompression errors

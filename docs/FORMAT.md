@@ -246,8 +246,8 @@ sha256sum -c "$DAY.json.sha256"
 #    The first manifest of a store has "prev": null; skip the comparison for it.
 if [ "$(jq -r '.prev // "null"' "$DAY.json")" != "null" ]; then
   PREV=$(jq -r '.prev.day' "$DAY.json")
-  test "$(sha256sum "$PREV.json" | cut -d' ' -f1)" = "$(jq -r '.prev.sha256' "$DAY.json")"
-  echo "prev $PREV: OK"
+  GOT=$(sha256sum "$PREV.json" | cut -d' ' -f1)
+  if [ "$GOT" = "$(jq -r '.prev.sha256' "$DAY.json")" ]; then echo "prev $PREV: OK"; else echo "prev $PREV: DIFFERENT"; fi
 else
   echo "first day: no previous manifest"
 fi
