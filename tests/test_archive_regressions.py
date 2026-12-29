@@ -453,6 +453,34 @@ def test_manifest_and_verify_reject_path_traversal(tmp_path: Path) -> None:
     )
     assert meta_probs and any("unsafe path" in p for p in meta_probs)
 
+def test_verify_entries_refuses_a_symlinked_archive_file(tmp_path: Path) -> None:
+    """A sealed file replaced by a link is refused, wherever the link points.
+
+    A link to a file with the same bytes inside the store must not pass:
+    verify hashes the entry as it stands, and a symlinked archive file is
+    refused (docs/DESIGN.md). A link outside the store is an unsafe path.
+    """
+    store = tmp_path / "store"
+    store.mkdir(parents=True)
+    inside = store / "real.zst"
+    inside.write_bytes(b"sealed bytes")
+    sha, size = sha256_file(inside)
+
+    inside_link = store / "linked.zst"
+    inside_link.symlink_to(inside)
+    probs = verify_entries(store, [{"path": "linked.zst", "sha256": sha, "bytes": size}])
+    assert probs and any("symlink" in p for p in probs)
+
+    outside = tmp_path / "outside.zst"
+    outside.write_bytes(b"sealed bytes")
+    outside_link = store / "escape.zst"
+    outside_link.symlink_to(outside)
+    probs = verify_entries(store, [{"path": "escape.zst", "sha256": sha, "bytes": size}])
+    assert probs and any("unsafe path" in p for p in probs)
+
+    # The real file itself still verifies clean.
+    assert verify_entries(store, [{"path": "real.zst", "sha256": sha, "bytes": size}]) == []
+
 
 # ---------------------------------------------------------------------------
 # Corrupt JSON rejected by sealer, build_manifest, and strict seq_t

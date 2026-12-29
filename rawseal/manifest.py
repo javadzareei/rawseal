@@ -859,7 +859,11 @@ def _resolve_confined_entry(
     candidate = (base / sub).resolve()
     if not candidate.is_relative_to(base) or candidate == base:
         return None
-    return candidate
+    # Hand back the unresolved path: confinement is judged on the resolved
+    # target above, but hashing must see the final component as it is, so
+    # sha256_file() refuses a symlinked archive file instead of following it
+    # to another file inside the store.
+    return base / sub
 
 
 def inventory_problems(raw_dir: Path, day: str, manifest: dict[str, Any]) -> list[str]:
