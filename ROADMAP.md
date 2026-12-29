@@ -1,23 +1,11 @@
 # rawseal roadmap
 
-The 0.x releases (current: `0.7.0`) focus on the single-host append-only raw event store, crash-safe writer, verify-by-decompression zstd sealer, bounded-memory readers, hash-chained daily manifests, and CLI.
+The 0.x releases (current: `0.7.1`) focus on the single-host append-only raw event store, crash-safe writer, verify-by-decompression zstd sealer, bounded-memory readers, hash-chained daily manifests, and CLI.
 
 <!-- status:start -->
 ## Current status
 
-Last reviewed: 2026-12-28. This section lists the open issues and pull requests on that date, so you can see what is known, what is being worked on and where help is welcome. The issue tracker is always more current: [open issues](https://github.com/javadzareei/rawseal/issues), [good first issues](https://github.com/javadzareei/rawseal/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22), [help wanted](https://github.com/javadzareei/rawseal/issues?q=is%3Aopen+is%3Aissue+label%3A%22help+wanted%22).
-
-### In progress
-
-Pull requests under review or being revised:
-
-- [#108](https://github.com/javadzareei/rawseal/pull/108) Specify the store format in docs/FORMAT.md, checked against real files
-
-### Known problems
-
-Confirmed bugs. A fix is welcome for any of them; comment on the issue first so two people do not do the same work.
-
-- [#112](https://github.com/javadzareei/rawseal/issues/112) sha256_file follows symlinks, and seq_hwm accepts more than plain digits
+Last reviewed: 2026-12-29. This section lists the open issues and pull requests on that date, so you can see what is known, what is being worked on and where help is welcome. The issue tracker is always more current: [open issues](https://github.com/javadzareei/rawseal/issues), [good first issues](https://github.com/javadzareei/rawseal/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22), [help wanted](https://github.com/javadzareei/rawseal/issues?q=is%3Aopen+is%3Aissue+label%3A%22help+wanted%22).
 
 ### Good first issues
 
