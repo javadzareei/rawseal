@@ -86,7 +86,9 @@ jobs:
       - name: Smoke-test built wheel
         run: |
           WHEEL_VENV="$(mktemp -d)"
-          trap 'rm -rf "$WHEEL_VENV"' EXIT
+          DEMO_DIR="$(mktemp -d)"
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WHEEL_VENV" "$DEMO_DIR" "$WORK_DIR"' EXIT
           python -m venv "$WHEEL_VENV"
           "$WHEEL_VENV/bin/python" -m pip install dist/*.whl
           "$WHEEL_VENV/bin/rawseal" --version
@@ -95,6 +97,13 @@ jobs:
 
           assert files("rawseal").joinpath("py.typed").is_file(), "wheel is missing rawseal/py.typed"
           PY
+          # Run the offline demo from outside the source tree against the installed wheel.
+          cp examples/record_feed.py examples/replay_feed.py "$WORK_DIR"/
+          (cd "$WORK_DIR" && "$WHEEL_VENV/bin/python" record_feed.py --store "$DEMO_DIR")
+          "$WHEEL_VENV/bin/rawseal" seal --store "$DEMO_DIR" --level 3 --window-log 20
+          "$WHEEL_VENV/bin/rawseal" manifest --store "$DEMO_DIR" --day 2026-01-15 --required-stream control --strict
+          "$WHEEL_VENV/bin/rawseal" verify --store "$DEMO_DIR" --strict
+          (cd "$WORK_DIR" && "$WHEEL_VENV/bin/python" replay_feed.py --store "$DEMO_DIR")
 
   workflows:
     name: workflow lint (zizmor)
