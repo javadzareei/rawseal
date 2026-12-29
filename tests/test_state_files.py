@@ -177,8 +177,9 @@ def test_a_number_that_would_be_used_again(tmp_path: Path, clock: FakeClock) -> 
         assert problems(tmp_path) == [
             f"/state/seq_hwm: the next number is {number}, but seq 6 is already in use"
         ]
-    hwm.write_text("7", encoding="utf-8")
-    assert problems(tmp_path) == []
+    for text in ("7", " 7\n"):
+        hwm.write_text(text, encoding="utf-8")
+        assert problems(tmp_path) == []
     # The same without a marker, from the records of the open and then of the closed files.
     hwm.write_text("5", encoding="utf-8")
     (tmp_path / "state" / "flushed.json").unlink()
@@ -213,6 +214,9 @@ def test_files_that_say_nothing_about_the_newest_record(
         ("flushed.json", '{"t": 1}', "no 'seq'"),
         ("flushed.json", '{"seq": 1, "t": 1, "file_ends": {"../x": 3}}', "unusable entry for '../x'"),
         ("seq_hwm", "many", "not a whole number"),
+        ("seq_hwm", "1_000", "not a whole number"),
+        ("seq_hwm", "+5", "not a whole number"),
+        ("seq_hwm", "\u0661\u0662", "not a whole number"),
         ("sealer_status.json", "[]", "not a JSON object"),
     ],
 )

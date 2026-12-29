@@ -24,6 +24,7 @@ from .paths import (
     read_crash_gaps,
 )
 from .record import RecordTooLong, seq_t
+from .seq import read_seq_hwm
 from .writer import MARKER_NAME, _last_line, _opt_int, check_marker
 
 
@@ -68,13 +69,13 @@ def verify_state(raw_dir: Path, state_dir: Path) -> list[str]:
             )
     hwm_path = state_dir / "seq_hwm"
     try:
-        hwm = int(hwm_path.read_text(encoding="utf-8").strip() or 0)
+        hwm = read_seq_hwm(hwm_path)
     except FileNotFoundError:
         pass
     except OSError as exc:
         problems.append(f"{hwm_path}: {_unreadable(exc)}")
-    except ValueError:
-        problems.append(f"{hwm_path}: not a whole number")
+    except ValueError as exc:
+        problems.append(str(exc))
     else:
         if newest and hwm <= newest:
             problems.append(f"{hwm_path}: the next number is {hwm}, but seq {newest} is already in use")

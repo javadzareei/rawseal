@@ -47,6 +47,7 @@ from rawseal import (
 from rawseal.cli import main as cli_main
 from rawseal.fsutil import atomic_write_bytes, sha256_file
 from rawseal.paths import CLOSED, SEAL_META, SEALED
+from rawseal.record import DamagedFile
 from rawseal.sealer import run_forever
 from rawseal.timeutil import day_start_ms
 from rawseal.writer import _last_line, close_hour_file
@@ -575,7 +576,9 @@ def test_writer_init_failure_releases_lock(tmp_path: Path) -> None:
     try:
         RawWriter(raw_dir, state_dir, clock=FakeClock(T0))
         pytest.fail("expected ValueError on corrupt seq_hwm")
-    except ValueError:
+    except ValueError as exc:
+        assert isinstance(exc, DamagedFile)
+        assert str(state_dir / "seq_hwm") in str(exc)
         # Retry inside the except handler while exception frame is still alive.
         (state_dir / "seq_hwm").write_text("100\n", encoding="utf-8")
         with RawWriter(raw_dir, state_dir, clock=FakeClock(T0)) as w:

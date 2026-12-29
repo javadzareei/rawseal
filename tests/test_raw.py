@@ -37,7 +37,7 @@ from rawseal.paths import (
     validate_stream,
 )
 from rawseal.reader import TailReader, _TailFile, count_lines_bytes, iter_events, iter_lines
-from rawseal.record import DamagedRecord, RawEvent, control_payload, decode, encode, seq_t
+from rawseal.record import DamagedFile, DamagedRecord, RawEvent, control_payload, decode, encode, seq_t
 from rawseal.sealer import (
     SealError,
     oldest_pending_age_ms,
@@ -109,6 +109,32 @@ def test_seq_allocator_block_persistence_and_floor(tmp_path: Path) -> None:
     # Explicit floor overrides a smaller persisted high-water mark.
     c = SeqAllocator(hwm, block=5, floor=100)
     assert c.next() == 100
+
+
+@pytest.mark.parametrize("text", ["1_000", "+5", "\u0661\u0662", "abc", "1.5", "0x10"])
+def test_seq_allocator_rejects_non_ascii_digits_in_hwm(tmp_path: Path, text: str) -> None:
+    hwm = tmp_path / "seq_hwm"
+    hwm.write_text(text, encoding="utf-8")
+    with pytest.raises(DamagedFile) as excinfo:
+        SeqAllocator(hwm, block=10)
+    assert str(hwm) in str(excinfo.value)
+    assert hwm.read_text(encoding="utf-8") == text
+
+
+def test_seq_allocator_reports_path_for_non_utf8_hwm(tmp_path: Path) -> None:
+    hwm = tmp_path / "seq_hwm"
+    hwm.write_bytes(b"\xff")
+    with pytest.raises(DamagedFile) as excinfo:
+        SeqAllocator(hwm, block=10)
+    assert str(hwm) in str(excinfo.value)
+
+
+def test_seq_allocator_accepts_ascii_digits_with_surrounding_whitespace(tmp_path: Path) -> None:
+    hwm = tmp_path / "seq_hwm"
+    hwm.write_text(" 42\n", encoding="utf-8")
+    allocator = SeqAllocator(hwm, block=10)
+    assert allocator.upcoming == 42
+    assert allocator.next() == 42
 
 
 def test_timeutil_helpers() -> None:
@@ -726,6 +752,24 @@ def test_iter_lines_and_fsutil_edge_cases(tmp_path: Path) -> None:
     part = tmp_path / "00.jsonl.part"
     part.write_bytes(b'{"seq":1,"t":1}\n{"seq":2,"t":')
     assert list(iter_lines(part, PART)) == [b'{"seq":1,"t":1}']
+
+
+def test_sha256_file_refuses_symlinks(tmp_path: Path) -> None:
+    target = tmp_path / "target.bin"
+    target.write_bytes(b"sealed bytes")
+    link = tmp_path / "linked.zst"
+    link.symlink_to(target)
+    with pytest.raises(OSError, match="symlink"):
+        sha256_file(link)
+    assert sha256_file(target)[1] == len(b"sealed bytes")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs are POSIX-only")
+def test_sha256_file_refuses_fifo_without_blocking(tmp_path: Path) -> None:
+    fifo = tmp_path / "pipe.zst"
+    os.mkfifo(fifo)
+    with pytest.raises(OSError, match="not a regular file"):
+        sha256_file(fifo)
 
 
 def test_second_writer_on_the_same_raw_dir_is_refused_with_another_state_dir(

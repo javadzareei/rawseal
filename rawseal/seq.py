@@ -10,9 +10,34 @@ skips.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .fsutil import atomic_write_bytes
+from .record import DamagedFile
+
+_HWM_DIGITS = re.compile(r"[0-9]+")
+
+
+def read_seq_hwm(path: Path) -> int:
+    """Return the number stored in ``seq_hwm`` at ``path``, or 0 for an empty file.
+
+    Surrounding whitespace is ignored and only ASCII digits are accepted. Any other
+    content raises ``DamagedFile`` naming ``path``.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise DamagedFile(f"{path}: not a whole number") from None
+    text = text.strip()
+    if not text:
+        return 0
+    if _HWM_DIGITS.fullmatch(text) is None:
+        raise DamagedFile(f"{path}: not a whole number")
+    try:
+        return int(text)
+    except ValueError:  # beyond the interpreter's integer string conversion limit
+        raise DamagedFile(f"{path}: not a whole number") from None
 
 
 class SeqAllocator:
@@ -26,9 +51,7 @@ class SeqAllocator:
         self.block = block
         hwm = 0
         if self.path.exists():
-            text = self.path.read_text(encoding="utf-8").strip()
-            if text:
-                hwm = int(text)
+            hwm = read_seq_hwm(self.path)
         self._next = max(hwm, floor, 1)
         self._limit = self._next  # nothing reserved by this process yet
 

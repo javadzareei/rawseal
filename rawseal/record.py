@@ -46,7 +46,7 @@ class RecordTooLong(ValueError):
 
 
 class DamagedFile(ValueError):
-    """A whole hour file failed an integrity check, such as a missing final newline."""
+    """An archive or state file failed an integrity check, such as a missing final newline."""
 
 
 class DamagedRecord(ValueError):

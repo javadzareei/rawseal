@@ -13,7 +13,7 @@ This document describes the architecture, durability invariants, and failure-rec
 
 ### 1. Global monotonic sequence (`SeqAllocator`)
 
-Every event receives a strictly increasing integer `seq`. To avoid an `fsync` on every event, `SeqAllocator` reserves numbers in blocks (default `100_000`) and atomically writes the exclusive upper bound to `state/seq_hwm` (`tmp` + `fsync` + `os.replace` + `fsync_dir`) **before** handing out any number in that block.
+Every event receives a strictly increasing integer `seq`. To avoid an `fsync` on every event, `SeqAllocator` reserves numbers in blocks (default `100_000`) and atomically writes the exclusive upper bound to `state/seq_hwm` (`tmp` + `fsync` + `os.replace` + `fsync_dir`) **before** handing out any number in that block. The file holds only the upper bound as ASCII digits (an empty file means 0); `SeqAllocator` and `verify_state()` reject any other content as a damaged state file naming `seq_hwm`.
 
 - Within a single writer process run, `seq` is contiguous (`k, k+1, k+2, ...`).
 - After a clean restart or crash (`SIGKILL`), the writer resumes at `max(seq_hwm, recovered_max_seq + 1, flushed_seq + 1)`.
@@ -110,7 +110,7 @@ If a crash occurs at any step, the next `seal_pending()` call repairs it:
    - per-stream volume metrics (`events_per_s_avg`, `peak_hour`, `p99`, `max`, compression ratio).
 4. Atomically writes immutable `manifests/{DAY}.json` (`0444`) and `manifests/{DAY}.json.sha256` (`0444`) via unique temp files.
 
-`verify_chain()` verifies every manifest's JSON structure, `.sha256` sidecar, and `prev` chain links. By default it also reports prefix truncation if the earliest manifest on disk has a non-null `prev` link (callers that intentionally prune old head manifests can pass `allow_truncated_head=True`). `verify_files()` and `verify_entries()` confine all entry paths inside the store root (or optional `raw_dir`), rejecting path traversal and external symlinks.
+`verify_chain()` verifies every manifest's JSON structure, `.sha256` sidecar, and `prev` chain links. By default it also reports prefix truncation if the earliest manifest on disk has a non-null `prev` link (callers that intentionally prune old head manifests can pass `allow_truncated_head=True`). `verify_files()` and `verify_entries()` confine all entry paths inside the store root (or optional `raw_dir`), rejecting path traversal and external symlinks. File hashing in manifests, the sealer, and the writer goes through `sha256_file()`, which opens without following a final symlink and requires a regular file, so a symlinked archive file or sidecar is refused.
 
 ### 8. Checks of foreign files (`rawseal/check.py`)
 
