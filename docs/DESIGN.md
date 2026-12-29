@@ -110,7 +110,7 @@ If a crash occurs at any step, the next `seal_pending()` call repairs it:
    - per-stream volume metrics (`events_per_s_avg`, `peak_hour`, `p99`, `max`, compression ratio).
 4. Atomically writes immutable `manifests/{DAY}.json` (`0444`) and `manifests/{DAY}.json.sha256` (`0444`) via unique temp files.
 
-`verify_chain()` verifies every manifest's JSON structure, `.sha256` sidecar, and `prev` chain links. By default it also reports prefix truncation if the earliest manifest on disk has a non-null `prev` link (callers that intentionally prune old head manifests can pass `allow_truncated_head=True`). `verify_files()` and `verify_entries()` confine all entry paths inside the store root (or optional `raw_dir`), rejecting path traversal and external symlinks. File hashing in manifests, the sealer, and the writer goes through `sha256_file()`, which opens without following a final symlink and requires a regular file, so a symlinked archive file or sidecar is refused.
+`verify_chain()` verifies every manifest's JSON structure, `.sha256` sidecar, and `prev` chain links. By default it also reports prefix truncation if the earliest manifest on disk has a non-null `prev` link (callers that intentionally prune old head manifests can pass `allow_truncated_head=True`). `verify_files()` and `verify_entries()` confine all entry paths inside the store root (or optional `raw_dir`), rejecting path traversal and external symlinks. File hashing in manifests, the sealer, the writer, and `verify_entries()` goes through `sha256_file()`, which opens without following a final symlink and requires a regular file, so a symlinked archive file or sidecar is refused.
 
 ### 8. Checks of foreign files (`rawseal/check.py`)
 
