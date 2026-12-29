@@ -7,7 +7,7 @@
 Three checks are stricter, and a new page describes the store format. The archive format is the same as in 0.7.0. Nothing has to be changed if nobody put links into the store or edited its files by hand. Otherwise three commands can end differently after the upgrade:
 
 - **`rawseal verify` can end with exit code 1 on a store that passed before**: when a sealed file or its `seal.json` is a symlink to another file in the store. Before, the link was followed. A symlink that leads out of the store was already refused.
-- **`rawseal manifest` can stop on a store where it worked before**: when a sealed file or its `seal.json` is a symlink to another file in `raw/`, or when the newest earlier manifest is a symlink, wherever it leads.
+- **`rawseal manifest` can stop on a store where it worked before**: when a sealed file or its `seal.json` is a symlink to another file in `raw/`, or when the newest earlier manifest is a symlink, wherever it leads. For the earlier manifest, `--dry-run` and `--provisional` still follow the link, so only the final build shows this.
 - **`rawseal verify --anchors FILE` ends with exit code 2 when `FILE` is a hard link to a file in the store's manifest directory**, because whoever can change the store can change that link too. Save a separate copy.
 
 The error names the file. Put a copy in the place of a symlink; the README shows how, under [Troubleshooting](https://github.com/javadzareei/rawseal/blob/main/README.md#troubleshooting). Hard links to sealed files, linked folders inside the store and a store that is reached through a link work as before.
@@ -15,7 +15,7 @@ The error names the file. Put a copy in the place of a symlink; the README shows
 What is new:
 
 - `rawseal verify` refuses a sealed file or a `seal.json` that was replaced with a symlink, also when the content is the same.
-- The sealer, the writer and `rawseal manifest` no longer follow a symlink when they hash a file of the store, and a named pipe in the place of a sealed file is reported instead of keeping `rawseal verify` waiting without end. A writer that has to compare such a file after a crash stops with an error that names it ([#112](https://github.com/javadzareei/rawseal/issues/112), by [@AndresBarriosProgramacion26](https://github.com/AndresBarriosProgramacion26)).
+- The sealer, the writer and `rawseal manifest` no longer follow a symlink when they hash a sealed file or its `seal.json`, and a named pipe in the place of a sealed file is reported instead of keeping `rawseal verify` waiting without end. A writer that has to compare such a file after a crash stops with an error that names it ([#112](https://github.com/javadzareei/rawseal/issues/112), by [@AndresBarriosProgramacion26](https://github.com/AndresBarriosProgramacion26)).
 - `state/seq_hwm` may hold only the digits 0 to 9. Forms that rawseal never writes, such as `1_000` or `+5`, were accepted before. Now the writer does not start and `rawseal verify --strict` reports the file, both with its path; in Python the error is `DamagedFile`, which is a `ValueError` ([#112](https://github.com/javadzareei/rawseal/issues/112), also by [@AndresBarriosProgramacion26](https://github.com/AndresBarriosProgramacion26)).
 - [docs/FORMAT.md](https://github.com/javadzareei/rawseal/blob/main/docs/FORMAT.md) describes every file, field and hash of a store, and how to check a day with `sha256sum`, `zstd` and `jq`. A test compares the page with real files.
 
