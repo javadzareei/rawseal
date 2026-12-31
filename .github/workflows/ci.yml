@@ -105,6 +105,17 @@ jobs:
           "$WHEEL_VENV/bin/rawseal" verify --store "$DEMO_DIR" --strict
           (cd "$WORK_DIR" && "$WHEEL_VENV/bin/python" replay_feed.py --store "$DEMO_DIR")
 
+  handoff-container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Build and run unprivileged handoff integration test
+        run: |
+          docker build -f tests/integration/Dockerfile -t rawseal-handoff-test .
+          docker run --rm rawseal-handoff-test
+
   workflows:
     name: workflow lint (zizmor)
     runs-on: ubuntu-latest
