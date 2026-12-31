@@ -7,7 +7,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
-COPY . /src
+COPY pyproject.toml README.md LICENSE /src/
+COPY rawseal /src/rawseal
+COPY examples /src/examples
 
 RUN python3 -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir .

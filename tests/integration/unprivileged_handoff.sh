@@ -3,9 +3,9 @@
 #
 # Runs inside the tests/integration/Dockerfile image, as root. Sets up two
 # throwaway POSIX accounts (writer, archive), records a synthetic store as the
-# unprivileged writer, seals it as the archive account with --owner-user archive,
-# and verifies the owner, group and access of sealed files and their parent
-# directories. Exits non-zero on the first failed assertion.
+# unprivileged writer, seals it as root with --owner-user archive, and verifies
+# the owner, group and access of sealed files and their parent directories.
+# Exits non-zero on the first failed assertion.
 set -eu
 
 STORE=/srv/rawseal
@@ -18,19 +18,21 @@ ok() { echo "ok: $*"; }
 for user in writer archive; do
   id -u "$user" >/dev/null 2>&1 && { echo "FAIL: $user already exists" >&2; exit 1; }
 done
-useradd --system --create-home --home-dir /home/$user --shell /usr/sbin/nologin writer
-useradd --system --create-home --home-dir /home/$user --shell /usr/sbin/nologin archive
-usermod --append --group archive writer
+useradd --system --create-home --home-dir /home/writer --shell /usr/sbin/nologin writer
+useradd --system --create-home --home-dir /home/archive --shell /usr/sbin/nologin archive
+usermod --append --groups archive writer
 ok "separate writer and archive accounts created"
 
 # --- store root handed to the archive account -------------------------------------------------------
 mkdir -p "$STORE"
 chown archive:archive "$STORE"
-# Mode 2 (setgid) means everything the writer creates inherits the archive group.
-chmod 2770 "$STORE"
+# Setgid: everything the writer creates inherits the archive group. Sticky: the writer can add
+# entries through the group, but cannot rename or remove the ones the archive account owns.
+chmod 3770 "$STORE"
 # The archive account owns the raw root and its parents; the writer gets only the
-# directory access it needs (group write on the store root).
-install -d -o archive -g archive -m 2770 "$STORE/raw" "$STORE/state"
+# directory access it needs. raw/ is sticky too, or the writer could rename whole stream directories.
+install -d -o archive -g archive -m 3770 "$STORE/raw"
+install -d -o archive -g archive -m 2770 "$STORE/state"
 
 # --- record as the unprivileged writer --------------------------------------------------------------
 # umask 002 so everything the writer creates inherits the archive group with group write.
@@ -71,14 +73,25 @@ for file in $sealed; do
   done
   echo "$day_dir" >> "$found_dirs"
   echo "$key_dir" >> "$found_dirs"
+  echo "$stream_dir" >> "$found_dirs"
 done
 sort -u "$found_dirs" > "$found_dirs.u"
 mv "$found_dirs.u" "$found_dirs"
 
-# The store root itself stays owned by the archive account, setgid.
-stat -c '%U:%G %a' "$STORE" | grep -q '^archive:archive 2770$' \
-  || fail "store root is not owned by archive:archive with mode 02770"
-ok "store root is archive:archive 02770"
+# The store and raw roots stay owned by the archive account, setgid and sticky.
+for dir in "$STORE" "$STORE/raw"; do
+  stat -c '%U:%G %a' "$dir" | grep -q '^archive:archive 3770$' \
+    || fail "$dir is not owned by archive:archive with mode 03770"
+done
+ok "store and raw roots are archive:archive 03770"
+
+# The writer can list and enter every directory, so the refusals below come from ownership and the
+# sticky bit, not from a directory it cannot reach.
+for dir in "$STORE" "$STORE/raw" $(cat "$found_dirs"); do
+  runuser -u writer -- sh -c 'cd "$1" && ls' sh "$dir" >/dev/null \
+    || fail "writer cannot list $dir"
+done
+ok "writer can list the store directories"
 
 # Parent directories are shared across the whole run; every unique dir found above is checked above.
 # Writer can still read a sealed file (0444 is world-readable)...
@@ -90,7 +103,6 @@ ok "writer can read sealed files"
 # ...but cannot rename or unlink a sealed file from its sticky day directory...
 for file in $sealed; do
   day_dir=$(dirname "$file")
-  name=$(basename "$file")
   target="$day_dir/.writer-moved.zst"
   if runuser -u writer -- mv "$file" "$target" >/dev/null 2>&1; then
     fail "writer was allowed to move a sealed file"
@@ -101,8 +113,8 @@ for file in $sealed; do
 done
 ok "writer cannot move or remove sealed files"
 
-# ...and cannot rename or delete the key/day directories under the sticky root.
-for dir in $(cat "$found_dirs"); do
+# ...and cannot rename the raw root or the stream, key and day directories below it.
+for dir in "$STORE/raw" $(cat "$found_dirs"); do
   if runuser -u writer -- mv "$dir" "$dir.writer-moved" >/dev/null 2>&1; then
     fail "writer was allowed to rename a parent directory: $dir"
   fi
