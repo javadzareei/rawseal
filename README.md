@@ -199,7 +199,7 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
 - **Exit codes**:
   - `0`: success (also returned cleanly by `cat` and `tail` when downstream closes stdout with a broken pipe, such as `| head -n 1`).
   - `1`: runtime, lock, sealing, verification, or strict completeness failure (`InstanceLocked`, `NotReady`, `FileExistsError`, hash/chain mismatch, missing manifest directory, or `--strict` incomplete day).
-  - `2`: invalid arguments or flag combinations (malformed `--day`, `--stream`, `--key`, unknown `--owner-user`, negative `--max-files`, non-positive `--poll-interval`, conflicting flags), or a `check` that found nothing to check. One combination exits `1` instead: `rawseal manifest --stream` without `--dry-run`.
+  - `2`: invalid arguments or flag combinations (malformed `--day`, `--stream`, `--key`, unknown `--owner-user`, negative `--max-files`, non-positive `--poll-interval`, conflicting flags), or a `check` that found nothing to check.
 - **Flag interactions**:
   - `rawseal cat`: `--day` is a shorthand for `[day, next_day)` and cannot be combined with `--start` or `--end`. Open `.jsonl.part` files are read only up to the flush marker in `--state-dir` (default `<store>/state`), so lines a running writer has not confirmed are left out. `--include-unflushed` reads them too, which suits an archive no writer is using. With no usable marker, `cat` warns and reads open files in full.
   - `rawseal tail`: `--max-events` caps events returned per `poll()` call; `--limit` caps total emitted events across polls; `--poll-interval` must be finite and `> 0`.

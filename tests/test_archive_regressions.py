@@ -1056,12 +1056,15 @@ def test_cli_validation_and_flag_conflicts(tmp_path: Path) -> None:
         ["tail", "--store", str(store), "--stream", "BAD/NAME"],
         ["tail", "--store", str(store), "--follow", "--poll-interval", "-1"],
         ["manifest", "--store", str(store), "--day", "2026-1-5"],
+        ["manifest", "--store", str(store), "--day", "2026-01-15", "--stream", "telemetry"],
+        ["manifest", "--store", str(store), "--day", "2026-01-15", "--stream", "telemetry", "--provisional"],
     ]
     for argv in cases:
         proc = _run_cmd([sys.executable, "-m", "rawseal", *argv])
         assert proc.returncode == 2, f"expected rc=2 for {argv}, got {proc.returncode}: {proc.stderr}"
         assert "Traceback" not in proc.stderr, proc.stderr
         assert "error:" in proc.stderr, proc.stderr
+    assert not (store / "manifests").exists()
 
 
 # ---------------------------------------------------------------------------
