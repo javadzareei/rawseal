@@ -199,7 +199,7 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
 - **Exit codes**:
   - `0`: success (also returned cleanly by `cat` and `tail` when downstream closes stdout with a broken pipe, such as `| head -n 1`).
   - `1`: runtime, lock, sealing, verification, or strict completeness failure (`InstanceLocked`, `NotReady`, `FileExistsError`, hash/chain mismatch, missing manifest directory, or `--strict` incomplete day).
-  - `2`: invalid arguments or flag combinations (malformed `--day`, `--stream`, `--key`, unknown `--owner-user`, negative `--max-files`, non-positive `--poll-interval`, conflicting flags), or a `check` that found nothing to check.
+  - `2`: invalid arguments or flag combinations (malformed `--day`, `--stream`, `--key`, unknown `--owner-user`, negative `--max-files`, non-positive `--poll-interval`, conflicting flags), or a `check` that found nothing to check. One combination exits `1` instead: `rawseal manifest --stream` without `--dry-run`.
 - **Flag interactions**:
   - `rawseal cat`: `--day` is a shorthand for `[day, next_day)` and cannot be combined with `--start` or `--end`. Open `.jsonl.part` files are read only up to the flush marker in `--state-dir` (default `<store>/state`), so lines a running writer has not confirmed are left out. `--include-unflushed` reads them too, which suits an archive no writer is using. With no usable marker, `cat` warns and reads open files in full.
   - `rawseal tail`: `--max-events` caps events returned per `poll()` call; `--limit` caps total emitted events across polls; `--poll-interval` must be finite and `> 0`.
@@ -336,7 +336,7 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
 
 ## First contributions
 
-- **Python + one test:** pick one of the [good first issues nobody has opened a pull request for yet](https://github.com/javadzareei/rawseal/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22%20-linked%3Apr). Each one names the code to change and how to check the result.
+- **Python + one test:** pick one of the [good first issues nobody has opened a pull request for yet](https://github.com/javadzareei/rawseal/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22%20-linked%3Apr). If one doesn't say which code to change or how to check the result, ask in a comment.
 - **No setup:** [try the low-volume demo](https://github.com/javadzareei/rawseal/blob/main/docs/low-volume-demo.md) and [open an issue](https://github.com/javadzareei/rawseal/issues/new/choose) about anything that was unclear.
 
 Leave a comment on the issue before starting so two people don't work on the same change. See [CONTRIBUTING.md](https://github.com/javadzareei/rawseal/blob/main/CONTRIBUTING.md) for setup.
