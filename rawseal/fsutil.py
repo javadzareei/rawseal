@@ -63,6 +63,16 @@ def open_regular(path: Path, flags: int, mode: int = 0o644) -> tuple[int, os.sta
     return fd, st
 
 
+def read_regular(path: Path) -> bytes:
+    """Return the bytes of ``path``, which must be a regular file and not a symlink.
+
+    ``O_NONBLOCK`` keeps a FIFO from blocking the open before the regular-file check runs.
+    """
+    fd, _st = open_regular(Path(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as fh:
+        return fh.read()
+
+
 def fsync_dir(path: Path) -> None:
     """Flush directory metadata changes to durable storage."""
     fd = os.open(path, os.O_RDONLY)

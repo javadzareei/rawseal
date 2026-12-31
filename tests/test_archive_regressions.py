@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
 import subprocess
@@ -480,6 +481,43 @@ def test_verify_entries_refuses_a_symlinked_archive_file(tmp_path: Path) -> None
 
     # The real file itself still verifies clean.
     assert verify_entries(store, [{"path": "real.zst", "sha256": sha, "bytes": size}]) == []
+
+
+@pytest.mark.parametrize("target", ["inside", "outside", "fifo"])
+@pytest.mark.parametrize("options", [[], ["--dry-run"], ["--provisional"], ["--dry-run", "--provisional"]])
+def test_every_manifest_mode_refuses_a_replaced_earlier_manifest(
+    tmp_path: Path, options: list[str], target: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A dry run must not say yes where the final build says no."""
+    start = day_start_ms("2026-01-15")
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    with RawWriter(raw, tmp_path / "state", FakeClock(start)) as writer:
+        writer.append("telemetry", "s1", {"n": 1})
+        writer.clock.advance(DAY_MS)
+        writer.append("telemetry", "s1", {"n": 2})
+        writer.close_all()
+    clock = FakeClock(start + 3 * DAY_MS)
+    assert not seal_pending(raw, clock=clock).errors
+    build_manifest(raw, manifests, "2026-01-15", clock=clock)
+
+    command = ["manifest", "--store", str(tmp_path), "--day", "2026-01-16", *options]
+    earlier = manifests / "2026-01-15.json"
+    if target == "fifo":
+        earlier.unlink()
+        os.mkfifo(earlier)
+        message = f"error: [Errno {errno.EINVAL}] not a regular file: {earlier}"
+    else:
+        copy = (manifests if target == "inside" else tmp_path) / "copy.json"
+        earlier.rename(copy)
+        earlier.symlink_to(copy)
+        message = f"error: [Errno {errno.ELOOP}] refusing to follow a symlink: {earlier}"
+    assert cli_main(command) == 1
+    assert message in capsys.readouterr().err
+    assert sorted(path.name for path in manifests.glob("2026-01-16*")) == []
+
+    if target != "fifo":  # with the real file back, the same command works
+        os.replace(copy, earlier)
+        assert cli_main(command) == 0, capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------

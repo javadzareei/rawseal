@@ -20,6 +20,7 @@ Completeness:
 from __future__ import annotations
 
 import bisect
+import errno
 import hashlib
 import heapq
 import json
@@ -31,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .fsutil import atomic_write_bytes, read_json, sha256_file, single_instance
+from .fsutil import atomic_write_bytes, read_json, read_regular, sha256_file, single_instance
 from .paths import (
     CLOSED,
     PART,
@@ -313,10 +314,14 @@ def build_manifest(
     if prev is not None:
         pman: Any = None
         try:
-            pdata = prev[1].read_bytes()
+            pdata = read_regular(prev[1])
             prev_info = {"day": prev[0], "sha256": hashlib.sha256(pdata).hexdigest()}
             pman = json.loads(pdata)
         except (OSError, ValueError) as exc:
+            # A link (ELOOP) or another special file (EINVAL) is no manifest. Publishing refuses
+            # it, so a dry run and a provisional manifest must not report the day as fine.
+            if isinstance(exc, OSError) and exc.errno in (errno.ELOOP, errno.EINVAL):
+                raise
             problems.append(f"{prev[0]}: previous manifest is unreadable or invalid JSON: {exc}")
         else:
             if not isinstance(pman, dict):
