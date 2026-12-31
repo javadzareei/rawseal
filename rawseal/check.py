@@ -38,6 +38,7 @@ _WHOLE = re.compile(r"-?[0-9]{1,100}", re.ASCII)
 _DECIMAL = re.compile(r"-?[0-9]{1,100}(\.[0-9]{1,100})?([eE][+-]?[0-9]{1,3})?", re.ASCII)
 _MIN_NS = (dt.datetime(1, 1, 2, tzinfo=dt.UTC) - EPOCH).days * 86_400 * NS_PER_UNIT["s"]
 _MAX_NS = (dt.datetime(9999, 12, 31, tzinfo=dt.UTC) - EPOCH).days * 86_400 * NS_PER_UNIT["s"]
+_VOLUME_BY_MAX_VALUES = 100_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +92,8 @@ def check_files(
     per_file: bool = False,
     max_problems: int = 10,
     max_record_bytes: int = DEFAULT_MAX_RECORD_BYTES,
+    volume_by: str | None = None,
+    volume_min_median: int = 10,
 ) -> Iterator[FileReport]:
     """Check files in the given order and yield one report after each file.
 
@@ -98,7 +101,11 @@ def check_files(
     is compared with the one in the line before, a time with the latest one so far; both go on
     from one file to the next unless ``per_file`` is set. ``min_volume_ratio`` compares the lines
     of a file with the median of up to ``baseline_files`` complete, non-empty files before it.
-    A report lists the first ``max_problems`` problems of each kind and counts all of them.
+    ``volume_by`` names a field whose values are counted per line: each value is compared with its
+    own median over the earlier files that hold it, values whose median is below
+    ``volume_min_median`` are left out, and a value that was in the previous complete file but is
+    missing now is reported as not seen today. A report lists the first ``max_problems`` problems
+    of each kind and counts all of them.
     """
     validate_record_limit(max_record_bytes)
     if time_unit not in TIME_UNITS:
@@ -111,21 +118,33 @@ def check_files(
         raise ValueError("baseline_files must be at least 1")
     if max_problems < 1:
         raise ValueError("max_problems must be at least 1")
+    if volume_by is not None and min_volume_ratio is None:
+        raise ValueError("volume_by needs min_volume_ratio")
+    if volume_min_median < 0:
+        raise ValueError("volume_min_median must not be negative")
 
     last = _Last()
     baseline: deque[int] = deque(maxlen=baseline_files)
+    volume_baseline: deque[Counter[str]] = deque(maxlen=baseline_files)
+    volume_gone: set[str] = set()
     for path in paths:
         if per_file:
             last = _Last()
         checker = _FileChecker(
             FileReport(Path(path)), last, max_problems, seq_field, time_field, time_unit, max_back_ns,
+            volume_by=volume_by,
         )
         report = checker.run(max_record_bytes)
         if report.complete:
             if min_volume_ratio is not None and baseline:
                 checker.check_volume(baseline, min_volume_ratio)
+            if volume_by is not None and min_volume_ratio is not None and volume_baseline:
+                checker.check_volume_by(volume_baseline, min_volume_ratio, volume_min_median, volume_gone)
             if report.lines:
                 baseline.append(report.lines)
+                counts = checker.volume_counts
+                if volume_by is not None and counts is not None and not checker.volume_overflow:
+                    volume_baseline.append(counts)
         yield report
 
 
@@ -133,6 +152,7 @@ class _FileChecker:
     def __init__(
         self, report: FileReport, last: _Last, max_problems: int,
         seq_field: str | None, time_field: str | None, time_unit: str, max_back_ns: int,
+        volume_by: str | None = None,
     ) -> None:
         self.report = report
         self.last = last
@@ -141,6 +161,9 @@ class _FileChecker:
         self.time_field = time_field
         self.time_unit = time_unit
         self.max_back_ns = max_back_ns
+        self.volume_by = volume_by
+        self.volume_counts: Counter[str] | None = None
+        self.volume_overflow = False
         self.number = 0
         self.seq_from_earlier_file = last.seq is not None
         self.time_from_earlier_file = last.time is not None
@@ -187,8 +210,29 @@ class _FileChecker:
             self.check_seq(obj, self.seq_field)
         if self.time_field:
             self.check_time(obj, self.time_field)
+        if self.volume_by:
+            self.count_volume(obj)
         if not ended:
             self.add("cut-off", self.number, "the last line has no newline at its end")
+
+    def count_volume(self, obj: Any) -> None:
+        """Count one line under the value of the ``--volume-by`` field."""
+        if self.volume_overflow:
+            return
+        if self.volume_counts is None:
+            self.volume_counts = Counter()
+        text = self.value(obj, self.volume_by)
+        if text is None:
+            return
+        self.volume_counts[text] += 1
+        if len(self.volume_counts) > _VOLUME_BY_MAX_VALUES:
+            self.volume_overflow = True
+            self.add(
+                "volume-by", None,
+                f"field {self.volume_by!r} has more than {_VOLUME_BY_MAX_VALUES:,} values in this "
+                "file; the count per value stops here, and the file is left out of the per-value "
+                "baseline",
+            )
 
     def value(self, obj: Any, name: str) -> str | None:
         """Return a number or string field as text, or report what is there instead."""
@@ -263,6 +307,45 @@ class _FileChecker:
             self.add(
                 "low-volume", None,
                 f"{self.report.lines:,} lines, below {min_ratio:g} x the median {shown} of the {files}",
+            )
+
+    def check_volume_by(
+        self, baseline: Collection[Counter[str]], min_ratio: float, min_median: int,
+        gone_reported: set[str],
+    ) -> None:
+        """Compare each value of the ``--volume-by`` field with its own earlier counts.
+
+        The baseline holds one counter per earlier complete, non-empty file. A value is compared
+        when it appears in at least half of them and its median there is at least ``min_median``;
+        a value that was in the most recent file but is missing now is reported once as gone.
+        """
+        counts = self.volume_counts
+        if counts is None:
+            return
+        name = self.volume_by
+        for value in sorted(counts):
+            earlier = [counter[value] for counter in baseline if value in counter]
+            if len(earlier) * 2 < len(baseline):
+                continue  # too new to have a baseline of its own
+            median = statistics.median(earlier)
+            if median < min_median:
+                continue
+            if counts[value] < min_ratio * median:
+                shown = f"{median:,.1f}".removesuffix(".0")
+                files = "1 earlier file" if len(earlier) == 1 else f"{len(earlier)} earlier files"
+                self.add(
+                    "volume-low", None,
+                    f"{name} {value} has {counts[value]:,} lines, "
+                    f"below {min_ratio:g} x the median {shown} of the {files}",
+                )
+        previous = baseline[-1]
+        for value in sorted(set(previous) - set(counts)):
+            if value in gone_reported:
+                continue
+            gone_reported.add(value)
+            self.add(
+                "volume-gone", None,
+                f"{name} {value} is not seen today; it was in the previous file",
             )
 
 
