@@ -58,8 +58,8 @@ jobs:
             if [ -n "$hits" ]; then
               echo "::error::Forbidden line(s) in $1"
               printf '%s\n' "$hits" \
-                | sed -E -e 's/(session|cse|cmsg|chan|trig|toolu)_([A-Za-z0-9]{0,8})[A-Za-z0-9]*/\1_\2.../g' \
-                    -e 's#((claude\.ai/(chat|project)|chatgpt\.com/(codex/tasks|c)|aistudio\.google\.com/(app/)?prompts)/)([A-Za-z0-9_-]{0,8})[A-Za-z0-9_-]*#\1\6...#g' \
+                | sed -E -e 's/(session|cse|cmsg|chan|trig|toolu)_([A-Za-z0-9]{0,8})[A-Za-z0-9]*/\1_\2.../gI' \
+                    -e 's#((claude\.ai/(chat|project)|chatgpt\.com/(codex/tasks|c)|aistudio\.google\.com/(app/)?prompts)/)([A-Za-z0-9_-]{0,8})[A-Za-z0-9_-]*#\1\6...#gI' \
                 | sed 's/^/  /'
               status=1
             fi
