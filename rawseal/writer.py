@@ -928,7 +928,7 @@ class RawWriter:
                         if written == 0:
                             raise OSError(errno.EIO, "event write made no progress")
                         remaining = remaining[written:]
-                    fire("writer.before_fsync", path=hf.fid.part_path(Path()), bytes=len(data))
+                    fire("writer.before_fsync", path=hf.part, bytes=len(data))
                     t0 = time.perf_counter()
                     full_fsync(hf.fd)
                     self.fsync_ms.append((time.perf_counter() - t0) * 1000.0)

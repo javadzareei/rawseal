@@ -146,7 +146,8 @@ def test_sealed_archive_cut_at_half_is_refused(
     sealed.write_bytes(sealed.read_bytes()[: sealed.stat().st_size // 2])
     capsys.readouterr()
     assert main(["verify", "--store", str(store)]) == 1
-    out = capsys.readouterr().out + capsys.readouterr().err
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
     assert "checksums: failed" in out
 
 

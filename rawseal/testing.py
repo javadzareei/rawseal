@@ -75,7 +75,7 @@ def fail(message: str) -> Callable[..., None]:
 def truncate(relative: int | None = None, fraction: float = 0.5) -> Callable[..., None]:
     """Return an action that cuts the touched file short.
 
-    With ``relative`` the file is truncated to ``relative`` bytes before its end
+    With ``relative`` the file keeps exactly ``relative`` of its bytes
     (``0`` empties it); otherwise it keeps ``fraction`` of its current size. The
     ``path`` of the injection point's context names the file to cut.
     """
@@ -86,7 +86,7 @@ def truncate(relative: int | None = None, fraction: float = 0.5) -> Callable[...
             raise KeyError("no file named in the injection context: expected path, tmp or sealed")
         target = Path(path)
         size = target.stat().st_size
-        keep = size - relative if relative is not None else int(size * fraction)
+        keep = relative if relative is not None else int(size * fraction)
         os.truncate(target, max(keep, 0))
 
     return action
