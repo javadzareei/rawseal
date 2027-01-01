@@ -13,6 +13,8 @@ import tempfile
 from pathlib import Path
 from typing import IO, Any
 
+from .testing import fire
+
 _CHUNK = 1 << 20
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
@@ -111,9 +113,11 @@ def atomic_write_bytes(
             os.fchmod(fh.fileno(), 0o644 if mode is None else mode)
             full_fsync(fh.fileno())
         if exclusive:
+            fire("atomic_write.before_replace", path=path, tmp=tmp)
             os.link(tmp, path)
             tmp.unlink()
         else:
+            fire("atomic_write.before_replace", path=path, tmp=tmp)
             os.replace(tmp, path)
         fsync_dir(path.parent)
     except BaseException:

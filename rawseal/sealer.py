@@ -38,6 +38,7 @@ from .fsutil import (
     InstanceLocked,
     atomic_write_bytes,
     atomic_write_json,
+    fire,
     fsync_dir,
     full_fsync,
     open_regular,
@@ -172,6 +173,7 @@ def seal_file(
                         lines += 1
             dst.flush()
             full_fsync(dst.fileno())
+            fire("seal.after_compress", tmp=tmp, closed=closed)
             if size and (last_byte != b"\n" or rest):
                 raise SealError(f"{closed} does not end with a newline")
             content_sha = digest.hexdigest()
@@ -200,6 +202,7 @@ def seal_file(
             if sealed_st.st_size != zst_bytes:
                 raise SealError(f"verification failed for {closed}: archive size changed")
             _require_same_file(tmp, sealed_st, f"temporary archive for {closed} changed before rename")
+            fire("seal.before_rename", tmp=tmp, sealed=sealed)
             os.replace(tmp, sealed)
             moved_tmp = True
         fsync_dir(sealed.parent)
