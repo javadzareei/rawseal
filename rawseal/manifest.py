@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .fsutil import atomic_write_bytes, read_json, read_regular, sha256_file, single_instance
+from .fsutil import atomic_write_bytes, read_regular, sha256_file, single_instance
 from .paths import (
     CLOSED,
     PART,
@@ -93,8 +93,20 @@ def latest_manifest_before(manifest_dir: Path, day: str) -> tuple[str, Path] | N
 
 
 def load_manifest(manifest_dir: Path, day: str) -> dict[str, Any] | None:
-    """Load and return the manifest dict for ``day``, or ``None`` if absent or invalid."""
-    val = read_json(manifest_path(manifest_dir, day))
+    """Load and return the manifest dict for ``day``, or ``None`` if absent or invalid.
+
+    Raises ``OSError`` when the manifest exists but is not a regular file, so no caller
+    ever reads manifest history through a symlink.
+    """
+    path = manifest_path(manifest_dir, day)
+    try:
+        data = read_regular(path)
+    except FileNotFoundError:
+        return None
+    try:
+        val = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
     return val if isinstance(val, dict) else None
 
 
@@ -361,7 +373,11 @@ def build_manifest(
                         try:
                             candidate = load_manifest(manifest_dir, looked_at)
                         except OSError:
-                            candidate = None
+                            problems.append(
+                                f"{looked_at}: earlier manifest cannot be read as a regular "
+                                "file, so events lost after that day cannot be ruled out"
+                            )
+                            break
 
     # Days between the previous manifest and this one that hold archive files but have no
     # manifest of their own. Publishing this day would leave them outside the chain for good.
@@ -731,7 +747,7 @@ def read_chain(
     for day in manifest_days(manifest_dir):
         path = manifest_path(manifest_dir, day)
         try:
-            data = path.read_bytes()
+            data = read_regular(path)
         except OSError as exc:
             problems.append(f"{day}: cannot read manifest: {exc}")
             digests[day] = None
@@ -740,6 +756,8 @@ def read_chain(
         side = path.with_name(path.name + ".sha256")
         if not side.exists():
             problems.append(f"{day}: manifest hash file missing")
+        elif side.is_symlink():
+            problems.append(f"{day}: manifest hash file is a symlink, not a regular file")
         else:
             try:
                 parts = side.read_text(encoding="utf-8").split()
@@ -785,7 +803,7 @@ def read_chain(
 def load_checked_manifest(manifest_dir: Path, day: str, digest: str | None) -> dict[str, Any] | None:
     """Load the manifest of ``day`` if it still has ``digest``, or return ``None``."""
     try:
-        data = manifest_path(manifest_dir, day).read_bytes()
+        data = read_regular(manifest_path(manifest_dir, day))
         if digest is None or hashlib.sha256(data).hexdigest() != digest:
             return None
         manifest = json.loads(data)
@@ -984,7 +1002,10 @@ def verify_volume(
         if cache is not None and earlier_day in cache:
             prev_lines = cache[earlier_day]
         else:
-            prev = load_manifest(manifest_dir, earlier_day)
+            try:
+                prev = load_manifest(manifest_dir, earlier_day)
+            except OSError:
+                prev = None
             prev_lines = _stream_lines(prev) if prev is not None else None
             if cache is not None:
                 cache[earlier_day] = prev_lines

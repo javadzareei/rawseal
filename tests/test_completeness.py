@@ -230,7 +230,7 @@ def test_older_manifest_that_may_not_be_read_is_reported(tmp_path: Path) -> None
     (manifests / f"{DAY1}.json").unlink()
     (manifests / f"{DAY1}.json").mkdir()  # an OSError also for root
     [problem] = build_manifest(raw, manifests, DAY3, after(DAY3), write=False)["completeness"]["problems"]
-    assert problem.startswith(f"{DAY1}: earlier manifest is damaged")
+    assert problem.startswith(f"{DAY1}: earlier manifest cannot be read as a regular file")
 
 
 @pytest.mark.parametrize("content", DAMAGED)
