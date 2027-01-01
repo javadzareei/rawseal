@@ -732,11 +732,13 @@ class RawWriter:
             self._raw_instance.close()
             self._raw_instance = None
             raise
-        # Both writer locks are held: no other process can be writing the four state
-        # files, so every leftover ``<name>.<rand>.tmp`` of a killed process is orphaned.
-        for _stale in _remove_stale_tmp_leftovers(self.raw_dir, self.state_dir):
-            log.info("removed leftover temporary file %s", _stale)
         try:
+            # Both writer locks are held: no other process can be writing the four state
+            # files, so every leftover ``<name>.<rand>.tmp`` of a killed process is orphaned.
+            # Inside the try block: a failure here (e.g. a logging handler raising) must
+            # release both locks like any other startup failure.
+            for _stale in _remove_stale_tmp_leftovers(self.raw_dir, self.state_dir):
+                log.info("removed leftover temporary file %s", _stale)
             self.clock = clock or Clock()
             self.marker_path = self.state_dir / MARKER_NAME
             prev, marker_error = check_marker(self.marker_path)

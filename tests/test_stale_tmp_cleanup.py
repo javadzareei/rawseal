@@ -7,7 +7,9 @@ test here fails on code without the startup cleanup.
 
 from __future__ import annotations
 
+import json
 import os
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -107,8 +109,15 @@ def test_a_real_leftover_written_by_the_writer_itself_is_not_confused(
     for subdir, name in LEFTOVERS:
         directory = raw if subdir == "raw" else state
         assert not list(directory.glob(f"{name}.*.tmp"))
-    with _open_writer(raw, state):
-        pass
+    # A writer killed between mkstemp and os.replace leaves its own leftover:
+    # same name shape as atomic_write_bytes, real marker bytes it had written.
+    killed_fd, killed_name = tempfile.mkstemp(prefix="flushed.json.", suffix=".tmp", dir=state)
+    with os.fdopen(killed_fd, "w", encoding="utf-8") as fh:
+        json.dump({"seq": 1, "t": 1}, fh)
+    with _open_writer(raw, state) as w:
+        w.append("control", "k2", {"value": 2})
+        w.flush()
+    assert not Path(killed_name).exists()
 
 
 def test_a_second_writer_cannot_open_so_no_live_tmp_is_swept(
