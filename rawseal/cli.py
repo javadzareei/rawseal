@@ -599,6 +599,12 @@ def _cmd_check(args: argparse.Namespace) -> int:
     if args.baseline_files is not None and args.min_volume_ratio is None:
         print("error: --baseline-files needs --min-volume-ratio", file=sys.stderr)
         return 2
+    if args.volume_by is not None and args.min_volume_ratio is None:
+        print("error: --volume-by needs --min-volume-ratio", file=sys.stderr)
+        return 2
+    if args.volume_by_min_median is not None and args.volume_by is None:
+        print("error: --volume-by-min-median needs --volume-by", file=sys.stderr)
+        return 2
     reports = check_files(
         [Path(name) for name in args.files],
         seq_field=args.seq_field,
@@ -610,6 +616,8 @@ def _cmd_check(args: argparse.Namespace) -> int:
         per_file=args.per_file,
         max_problems=args.max_problems,
         max_record_bytes=args.max_record_bytes,
+        volume_by=args.volume_by,
+        volume_min_median=10 if args.volume_by_min_median is None else args.volume_by_min_median,
     )
     try:
         return _print_check(reports, [f for f in (args.seq_field, args.time_field) if f], as_json=args.json)
@@ -863,6 +871,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument(
         "--baseline-files", type=int, metavar="N",
         help="Number of earlier files used as the baseline for --min-volume-ratio (default: 7)",
+    )
+    p_check.add_argument(
+        "--volume-by", metavar="NAME",
+        help="Field whose values are counted per line: report a value with fewer than "
+        "--min-volume-ratio x its own median in the files before it (use dots for nested fields)",
+    )
+    p_check.add_argument(
+        "--volume-by-min-median", type=int, metavar="N",
+        help="Leave values out of --volume-by whose median in the earlier files is below N lines "
+        "(default: 10)",
     )
     p_check.add_argument(
         "--per-file", action="store_true",

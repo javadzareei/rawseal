@@ -433,3 +433,103 @@ def test_ten_problems_of_each_kind_are_listed_by_default(tmp_path: Path) -> None
     report, = check_files([path], seq_field="u")
     assert [p.line for p in report.problems] == list(range(1, 11))
     assert report.counts == {"no-field": 12}
+
+
+def _contract_file(path: Path, lines_by_contract: dict[str, int]) -> Path:
+    lines = []
+    for contract, count in lines_by_contract.items():
+        lines.extend({"contract": contract, "u": n} for n in range(count))
+    return _write(path, *lines)
+
+
+def test_volume_by_reports_one_silent_instrument(tmp_path: Path) -> None:
+    """One contract that goes silent is named, and nothing else is."""
+    paths = [
+        _contract_file(tmp_path / f"d{i}.jsonl", {f"C{n}": 100 for n in range(1, 9)})
+        for i in range(1, 8)
+    ]
+    # The last day: C2 stops after 5 of its usual 100 lines.
+    paths.append(_contract_file(tmp_path / "d8.jsonl", {f"C{n}": 100 for n in range(1, 9)} | {"C2": 5}))
+    assert _found(*paths, min_volume_ratio=0.5, volume_by="contract") == [
+        ("volume-low", None, "contract C2 has 5 lines, below 0.5 x the median 100 of the 7 earlier files"),
+    ]
+
+
+def test_volume_by_new_value_and_few_lines_stay_quiet(tmp_path: Path) -> None:
+    paths = [
+        _contract_file(tmp_path / f"d{i}.jsonl", {"C1": 100, "C2": 100, "C3": 3})
+        for i in range(1, 4)
+    ]
+    # C3 has only 3 lines a day: below the minimum median, so it is never compared.
+    # C9 is new today: no baseline of its own yet.
+    paths.append(_contract_file(tmp_path / "d4.jsonl", {"C1": 100, "C2": 100, "C3": 3, "C9": 1}))
+    assert _found(*paths, min_volume_ratio=0.5, volume_by="contract") == []
+
+
+def test_volume_by_gone_value_reported_once(tmp_path: Path) -> None:
+    paths = [
+        _contract_file(tmp_path / f"d{i}.jsonl", {"C1": 100, "C2": 100})
+        for i in range(1, 3)
+    ]
+    # First day without C2: reported once ...
+    paths.append(_contract_file(tmp_path / "d3.jsonl", {"C1": 100}))
+    found = _found(*paths, min_volume_ratio=0.5, volume_by="contract")
+    assert found == [("volume-gone", None, "contract C2 is not seen today; it was in the previous file")]
+    # ... and the next day, when the previous file also lacks it, not again.
+    paths.append(_contract_file(tmp_path / "d4.jsonl", {"C1": 100}))
+    assert [k for k, _, _ in _found(*paths, min_volume_ratio=0.5, volume_by="contract")] == [
+        "volume-gone"
+    ]
+
+
+def test_volume_by_line_without_the_field(tmp_path: Path) -> None:
+    paths = [
+        _contract_file(tmp_path / f"d{i}.jsonl", {"C1": 100, "C2": 100})
+        for i in range(1, 3)
+    ]
+    paths.append(_write(
+        tmp_path / "d3.jsonl",
+        {"contract": "C1", "u": 1}, {"u": 2},
+        *({"contract": "C2", "u": n} for n in range(3, 103)),
+        *({"contract": "C1", "u": n} for n in range(103, 200)),
+    ))
+    found = _found(*paths, min_volume_ratio=0.5, volume_by="contract")
+    assert ("no-field", 2, "no field 'contract'") in found
+    assert all(kind == "no-field" for kind, _, _ in found)
+
+
+def test_volume_by_unique_field_stops_instead_of_filling_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import rawseal.check as check_module
+    monkeypatch.setattr(check_module, "_VOLUME_BY_MAX_VALUES", 50)
+    paths = [
+        _contract_file(tmp_path / f"d{i}.jsonl", {f"C{n}": 3 for n in range(60)})
+        for i in range(1, 3)
+    ]
+    reports = list(check_files(paths, min_volume_ratio=0.5, volume_by="contract"))
+    kinds = [p.kind for p in reports[0].problems]
+    assert kinds == ["volume-by"]
+    assert reports[0].problems[0].message.startswith(
+        "field 'contract' has more than 50 values in this file"
+    )
+    # Both files overflow, and each says so once.
+    assert [p.kind for p in reports[1].problems] == ["volume-by"]
+    assert all(
+        p.message.startswith("field 'contract' has more than 50 values")
+        for r in reports for p in r.problems
+    )
+
+
+def test_volume_by_cli_errors_and_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    paths = [
+        _contract_file(tmp_path / f"d{i}.jsonl", {"C1": 100, "C2": 100})
+        for i in range(1, 3)
+    ]
+    paths.append(_contract_file(tmp_path / "d3.jsonl", {"C1": 100}))
+    names = [str(p) for p in paths]
+    assert cli_main(["check", *names, "--volume-by", "contract"]) == 2
+    assert "--volume-by needs --min-volume-ratio" in capsys.readouterr().err
+    assert cli_main(["check", *names, "--min-volume-ratio", "0.5", "--volume-by", "contract"]) == 1
+    out = capsys.readouterr().out
+    assert "contract C2 is not seen today; it was in the previous file" in out

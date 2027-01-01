@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `rawseal check --volume-by FIELD` counts the lines per value of a field and compares each value with its own median in the files before it, so that one silent instrument in a file of many is found ([#117](https://github.com/javadzareei/rawseal/issues/117)). Without the new option the output of `check` is the same.
+
 ## 0.7.1 (2026-12-30)
 
 Three checks are stricter, and a new page describes the store format. The archive format is the same as in 0.7.0. Nothing has to be changed if nobody put links into the store or edited its files by hand. Otherwise three commands can end differently after the upgrade:
