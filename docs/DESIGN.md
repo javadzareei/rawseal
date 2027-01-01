@@ -121,6 +121,28 @@ If a crash occurs at any step, the next `seal_pending()` call repairs it:
 - A number is compared with the one in the line before. A time is compared with the latest one so far, so small steps back within `--max-back` cannot add up unseen. After a step back is reported, the check goes on from the new value.
 - `low-volume` uses the median like `verify_volume()`. Files that were not read to their end are neither compared nor part of a baseline.
 
+## Testing the write path with fault injection
+
+`rawseal/testing.py` holds named injection points that the write path calls into at the
+steps a crash could cut. Test code registers an action at a point with `inject(point, action)`
+(`rawseal.testing`) for the duration of a `with` block; the production code calls
+`fire(point, ...)` there, which is a no-op when nothing is registered, so no path changes
+behaviour without an injected fault. Points today: `writer.before_fsync` (bytes written to an
+hour file, sync not yet done — models a power cut that leaves unconfirmed lines past the flush
+horizon), `seal.after_compress` (compressed temporary archive written — a truncating action
+models an archive cut in the middle of sealing, which the sealer's own verification refuses),
+`seal.before_rename` (verified archive not yet renamed over its final name) and
+`atomic_write.before_replace` (synced temporary file not yet renamed or linked over its target —
+covers manifest, digest and `seal.json` publication). The helper also ships `fail(message)` and
+`truncate(...)` actions. Every point is pinned by a test in `tests/test_injection_points.py`
+that injects the fault, runs `rawseal verify` and one follow-up write or seal, and asserts the
+documented behaviour.
+
+To add a point: call `fire("your.point", ...)` at the step in the production code, name the
+point and the crash it models in the module docstring of `rawseal/testing.py`, and add a test
+that injects a fault there and asserts clean recovery or a named problem. Points are internal
+test surface: the CLI never registers a hook, and faults are never a runtime feature.
+
 ## Failure and publication boundaries
 
 A write or sync failure poisons the writer instance. If the allocator returns a different sequence
