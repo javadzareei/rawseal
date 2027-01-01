@@ -606,6 +606,47 @@ class _HourFile:
         self.buf = bytearray()
 
 
+def _remove_stale_tmp_leftovers(raw_dir: Path, state_dir: Path) -> list[str]:
+    """Remove orphaned ``<name>.<rand>.tmp`` files of the four atomic-write state files.
+
+    ``atomic_write_bytes()`` writes to ``<name>.<random>.tmp`` before ``os.replace()``;
+    a process killed in between leaves the temporary file behind. The sealer cleans its
+    own hour-file leftovers and ``build_manifest()`` the manifest leftovers, but nothing
+    removed the leftovers of ``raw/.restart_skips.json``, ``raw/.crash_gaps.json``,
+    ``state/flushed.json`` and ``state/seq_hwm``, so they stayed in the store for good.
+    A starting writer holds both writer locks, so no other process can be writing these
+    files through this store and every leftover is orphaned. Only regular files and
+    symlinks (the link itself, never its target) are removed; directories and files of
+    any other name are left alone.
+    """
+    removed: list[str] = []
+    for directory, bases in (
+        (Path(raw_dir), (".restart_skips.json", ".crash_gaps.json")),
+        (Path(state_dir), ("flushed.json", "seq_hwm")),
+    ):
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.name.endswith(".tmp") or not any(
+                entry.name.startswith(base + ".") for base in bases
+            ):
+                continue
+            try:
+                st = os.lstat(entry.path)
+            except OSError:
+                continue
+            if not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+                continue
+            try:
+                os.unlink(entry.path)
+            except OSError:
+                continue
+            removed.append(entry.name)
+    return removed
+
+
 class RawWriter:
     """Single-instance crash-safe append-only writer for a rawseal archive."""
 
@@ -691,6 +732,10 @@ class RawWriter:
             self._raw_instance.close()
             self._raw_instance = None
             raise
+        # Both writer locks are held: no other process can be writing the four state
+        # files, so every leftover ``<name>.<rand>.tmp`` of a killed process is orphaned.
+        for _stale in _remove_stale_tmp_leftovers(self.raw_dir, self.state_dir):
+            log.info("removed leftover temporary file %s", _stale)
         try:
             self.clock = clock or Clock()
             self.marker_path = self.state_dir / MARKER_NAME
