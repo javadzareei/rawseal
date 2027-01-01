@@ -14,6 +14,20 @@ export PATH=/opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbi
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok: $*"; }
 
+# Runs a command as the writer and requires the kernel to refuse it with EPERM, which is what the
+# sticky bit returns. Any other failure, such as a missing path, fails the test.
+refused() {
+  what=$1
+  shift
+  if err=$(LC_ALL=C runuser -u writer -- "$@" 2>&1); then
+    fail "writer was allowed to $what"
+  fi
+  case $err in
+    *"Operation not permitted"*) ;;
+    *) fail "wrong reason for refusing to $what: $err" ;;
+  esac
+}
+
 # --- fresh accounts ---------------------------------------------------------------------------------
 for user in writer archive; do
   id -u "$user" >/dev/null 2>&1 && { echo "FAIL: $user already exists" >&2; exit 1; }
@@ -24,11 +38,9 @@ usermod --append --groups archive writer
 ok "separate writer and archive accounts created"
 
 # --- store root handed to the archive account -------------------------------------------------------
-mkdir -p "$STORE"
-chown archive:archive "$STORE"
 # Setgid: everything the writer creates inherits the archive group. Sticky: the writer can add
 # entries through the group, but cannot rename or remove the ones the archive account owns.
-chmod 3770 "$STORE"
+install -d -o archive -g archive -m 3770 "$STORE"
 # The archive account owns the raw root and its parents; the writer gets only the
 # directory access it needs. raw/ is sticky too, or the writer could rename whole stream directories.
 install -d -o archive -g archive -m 3770 "$STORE/raw"
@@ -104,20 +116,16 @@ ok "writer can read sealed files"
 for file in $sealed; do
   day_dir=$(dirname "$file")
   target="$day_dir/.writer-moved.zst"
-  if runuser -u writer -- mv "$file" "$target" >/dev/null 2>&1; then
-    fail "writer was allowed to move a sealed file"
-  fi
-  if runuser -u writer -- rm -f "$file" >/dev/null 2>&1; then
-    fail "writer was allowed to remove a sealed file"
-  fi
+  refused "move a sealed file: $file" mv "$file" "$target"
+  refused "remove a sealed file: $file" rm -f "$file"
+  [ -f "$file" ] && [ ! -e "$target" ] || fail "sealed file changed after a refused move or remove: $file"
 done
 ok "writer cannot move or remove sealed files"
 
 # ...and cannot rename the raw root or the stream, key and day directories below it.
 for dir in "$STORE/raw" $(cat "$found_dirs"); do
-  if runuser -u writer -- mv "$dir" "$dir.writer-moved" >/dev/null 2>&1; then
-    fail "writer was allowed to rename a parent directory: $dir"
-  fi
+  refused "rename a parent directory: $dir" mv "$dir" "$dir.writer-moved"
+  [ -d "$dir" ] && [ ! -e "$dir.writer-moved" ] || fail "parent directory changed after a refused rename: $dir"
 done
 ok "writer cannot rename handed-off parent directories"
 
