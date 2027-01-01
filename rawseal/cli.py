@@ -182,6 +182,9 @@ def _cmd_manifest(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if args.stream is not None and not args.dry_run:
+        print("error: --stream needs --dry-run; a manifest file covers all streams", file=sys.stderr)
+        return 2
     restart_event: str | None = args.restart_event if args.restart_event != "" else None
     try:
         manifest = build_manifest(
