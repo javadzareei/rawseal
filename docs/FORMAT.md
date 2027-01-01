@@ -226,7 +226,8 @@ The object maps each stream name to:
 ## How to check a day, step by step
 
 With standard tools only (`sha256sum`, `zstd`, `jq`), for one day `DAY` in a store at
-`STORE`. Every step proves one thing and says what it does not.
+`STORE`. Every step proves one thing and says what it does not. A step that fails ends with an
+exit status other than 0. In a bash script, put `set -eo pipefail` in front to stop at the first one.
 
 ```sh
 STORE=/path/to/store
@@ -247,7 +248,8 @@ sha256sum -c "$DAY.json.sha256"
 if [ "$(jq -r '.prev // "null"' "$DAY.json")" != "null" ]; then
   PREV=$(jq -r '.prev.day' "$DAY.json")
   GOT=$(sha256sum "$PREV.json" | cut -d' ' -f1)
-  if [ "$GOT" = "$(jq -r '.prev.sha256' "$DAY.json")" ]; then echo "prev $PREV: OK"; else echo "prev $PREV: DIFFERENT"; fi
+  if [ "$GOT" = "$(jq -r '.prev.sha256' "$DAY.json")" ]; then echo "prev $PREV: OK"
+  else echo "prev $PREV: DIFFERENT"; false; fi
 else
   echo "first day: no previous manifest"
 fi

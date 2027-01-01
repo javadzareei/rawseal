@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -144,3 +146,37 @@ def test_doc_links_and_no_duplicate_explanations(store: dict) -> None:
     # The record envelope's field rules live once, in FORMAT.md, not in the README.
     assert "strictly increasing global integer sequence number" not in readme
     assert "- `seq`:" not in readme
+
+
+@pytest.mark.skipif(
+    not (shutil.which("jq") and shutil.which("sha256sum")), reason="needs jq and sha256sum"
+)
+@pytest.mark.parametrize(
+    ("day", "previous", "status", "says"),
+    [
+        ("2026-01-16", "unchanged", 0, "prev 2026-01-15: OK"),
+        ("2026-01-16", "changed", 1, "prev 2026-01-15: DIFFERENT"),
+        ("2026-01-16", "missing", 1, "prev 2026-01-15: DIFFERENT"),
+        ("2026-01-15", "unchanged", 0, "first day: no previous manifest"),
+    ],
+)
+def test_step_2_of_the_day_check_ends_with_its_result(
+    store: dict, tmp_path: Path, day: str, previous: str, status: int, says: str
+) -> None:
+    """The commands of the page tell a script, too, that the previous manifest changed."""
+    match = re.search(r"^# 2\. .*?^(if .*?^fi)$", DOC, re.M | re.S)
+    assert match, "FORMAT.md has no step 2"
+    folder = tmp_path / "manifests"
+    shutil.copytree(store["store"] / "manifests", folder)
+    earlier = folder / "2026-01-15.json"
+    if previous == "missing":
+        earlier.unlink()
+    elif previous == "changed":
+        data = earlier.read_bytes()
+        earlier.unlink()  # published manifests are read-only
+        earlier.write_bytes(data + b"\n")
+    done = subprocess.run(
+        ["sh", "-c", f"DAY={day}\n{match.group(1)}"],
+        cwd=folder, capture_output=True, text=True, check=False,
+    )
+    assert (done.returncode, done.stdout.strip()) == (status, says), done.stderr
