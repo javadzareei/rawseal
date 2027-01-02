@@ -4,6 +4,7 @@
 [![Python](https://img.shields.io/pypi/pyversions/rawseal)](https://pypi.org/project/rawseal/)
 [![CI](https://github.com/javadzareei/rawseal/actions/workflows/ci.yml/badge.svg)](https://github.com/javadzareei/rawseal/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/javadzareei/rawseal/blob/main/LICENSE)
+> Documentation: https://javadzareei.github.io/rawseal/ (built from `docs/`; the site itself is not published yet)
 
 **Record raw event streams on one machine. If the process or the power dies, you lose nothing that was flushed, and you can prove the archive is intact.**
 

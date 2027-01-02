@@ -1,0 +1,1497 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Record raw event streams on one machine; lose nothing that was flushed, and prove the archive is intact">
+      
+      
+      
+        <link rel="canonical" href="https://javadzareei.github.io/rawseal/FORMAT/">
+      
+      
+      
+      
+        <link rel="prev" href="../DESIGN/">
+      
+      
+        <link rel="next" href="../low-volume-demo/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>Format - rawseal</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="rawseal" class="md-header__button md-logo" aria-label="rawseal" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            rawseal
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Format
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/javadzareei/rawseal" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    javadzareei/rawseal
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="rawseal" class="md-nav__button md-logo" aria-label="rawseal" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    rawseal
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/javadzareei/rawseal" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    javadzareei/rawseal
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DESIGN/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design and architecture
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Format
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Format
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#folders-and-names" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Folders and names
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-record" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        One record
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hhsealjson" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>HH.seal.json</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-daily-manifest" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The daily manifest
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The daily manifest">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#files-entry" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>files[]</code> entry
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#totals" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>totals</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#completeness" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>completeness</code>
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="completeness">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#rawrestart_skipsjson" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>raw/.restart_skips.json</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stats-per-stream" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>stats</code> (per stream)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#prev" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>prev</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-check-a-day-step-by-step" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How to check a day, step by step
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-may-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What may change
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../low-volume-demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  A small demo of the checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#folders-and-names" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Folders and names
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#one-record" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        One record
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hhsealjson" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>HH.seal.json</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-daily-manifest" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The daily manifest
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The daily manifest">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#files-entry" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>files[]</code> entry
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#totals" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>totals</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#completeness" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>completeness</code>
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="completeness">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#rawrestart_skipsjson" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>raw/.restart_skips.json</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#stats-per-stream" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>stats</code> (per stream)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#prev" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>prev</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-check-a-day-step-by-step" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How to check a day, step by step
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-may-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What may change
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+    <a href="https://github.com/javadzareei/rawseal/edit/main/docs/FORMAT.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <span aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-pen" viewBox="0 0 24 24"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>
+      </span>
+      <span class="md-visually-hidden">Edit this page</span>
+    </a>
+  
+  
+
+
+<h1 id="store-format">Store format<a class="headerlink" href="#store-format" title="Permanent link">&para;</a></h1>
+<p>Everything a program needs to read and check a rawseal store, without reading rawseal's
+code. The <a href="../DESIGN/">design notes</a> explain why the format looks this way; this page only
+says what is in each file. The folder tree and the life of an hour file are in the
+<a href="https://github.com/javadzareei/rawseal#storage-layout-and-lifecycle">README</a>.</p>
+<p>All timestamps are integer UTC milliseconds since the Unix epoch (<code>t</code>, <code>first_t</code>, <code>last_t</code>,
+<code>sealed_at</code>, <code>created_at</code>, and the <code>from_t</code>/<code>to_t</code> of a downtime entry). All hashes are
+hexadecimal SHA-256 digests. Archive files (<code>.jsonl</code>, <code>.jsonl.zst</code>, <code>.seal.json</code>,
+manifests, <code>.finalized</code>) are read-only (mode 0444). Writable are the open hour file
+(<code>{HH}.jsonl.part</code>), the state files the writer updates (<code>state/seq_hwm</code>,
+<code>state/flushed.json</code>) and the lock files, which only carry an <code>flock</code>:
+<code>state/writer.lock</code>, <code>raw/.writer.lock</code>, <code>raw/.sealer.lock</code> and
+<code>raw/.YYYY-MM-DD.publication.lock</code>.</p>
+<h2 id="folders-and-names">Folders and names<a class="headerlink" href="#folders-and-names" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>&lt;store&gt;/
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>  state/
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    writer.lock       flock held by the writer of this state directory
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    seq_hwm           durable upper bound of the reserved sequence-number block
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    flushed.json      durable flush horizon: {"seq": ..., "t": ..., "file_ends": {...}}
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>  raw/
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    .writer.lock      flock allowing one RawWriter per raw directory
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    .sealer.lock      flock held by the single active seal_pending() pass
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    .YYYY-MM-DD.publication.lock  serializes final publication with hour-file creation
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    .YYYY-MM-DD.finalized   durable fence against creating new files for that day
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    .crash_gaps.json  seq ranges kept past a crashed flush (only in unflushed="keep" mode)
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    .restart_skips.json  seq ranges earlier writers reserved and never confirmed
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    {stream}/{key}/{YYYY-MM-DD}/
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>      {HH}.jsonl.part     open UTC hour, uncompressed JSON Lines, append-only
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>      {HH}.jsonl          closed UTC hour, uncompressed, read-only, ready to seal
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>      {HH}.jsonl.zst      sealed UTC hour, one zstd frame with checksum, read-only
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>      {HH}.seal.json      per-hour metadata and digests, read-only
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>      {HH}.jsonl.part.orphan    a .part file the next writer found older than the
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>                          flush marker; renamed aside, kept for inspection
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>      {HH}.seal.json.lost       set aside when the sealed file itself is gone
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>  manifests/
+<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>    {YYYY-MM-DD}.json         immutable daily manifest, chained to the previous day
+<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>    {YYYY-MM-DD}.json.sha256  digest of the manifest file
+<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>    {YYYY-MM-DD}.provisional.json  optional snapshot of a day that has not ended
+</code></pre></div>
+<ul>
+<li><code>HH</code> is the two-digit UTC hour, <code>00</code> to <code>23</code>.</li>
+<li>A stream name matches <code>[a-z0-9_-]{1,64}</code>.</li>
+<li>A key matches <code>[A-Za-z0-9._:@+-]{1,128}</code> and is never <code>.</code> or <code>..</code>.</li>
+<li><code>YYYY-MM-DD</code> is the UTC day. A record belongs to the day and hour of its <code>t</code>.</li>
+<li>Endings: <code>.jsonl.part</code> = still open; <code>.jsonl</code> = closed, not yet compressed;
+    <code>.jsonl.zst</code> + <code>.seal.json</code> = sealed; <code>.tmp</code> is a temporary file of a publishing step.
+    A day with only <code>.jsonl.zst</code> and <code>.seal.json</code> files needs no more work.</li>
+</ul>
+<h2 id="one-record">One record<a class="headerlink" href="#one-record" title="Permanent link">&para;</a></h2>
+<p>Each <code>.jsonl</code> or decompressed <code>.jsonl.zst</code> file holds compact UTF-8 JSON objects, one per
+line, each terminated by <code>\n</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span><span class="nt">"seq"</span><span class="p">:</span><span class="mi">1</span><span class="p">,</span><span class="nt">"t"</span><span class="p">:</span><span class="mi">1768435200000</span><span class="p">,</span><span class="nt">"stream"</span><span class="p">:</span><span class="s2">"telemetry"</span><span class="p">,</span><span class="nt">"key"</span><span class="p">:</span><span class="s2">"sensor-a"</span><span class="p">,</span><span class="nt">"payload"</span><span class="p">:{</span><span class="nt">"temp_c"</span><span class="p">:</span><span class="mf">21.4</span><span class="p">},</span><span class="nt">"meta"</span><span class="p">:{</span><span class="nt">"source"</span><span class="p">:</span><span class="s2">"demo"</span><span class="p">}}</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Missing</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>seq</code></td>
+<td>integer</td>
+<td>no</td>
+<td>Global sequence number, strictly increasing in receive order. The numbers are global, not per stream: a stream's own <code>seq</code> values jump whenever another stream writes in between — that is not a gap.</td>
+</tr>
+<tr>
+<td><code>t</code></td>
+<td>integer</td>
+<td>no</td>
+<td>UTC receive time in milliseconds. Non-decreasing within a file.</td>
+</tr>
+<tr>
+<td><code>stream</code></td>
+<td>string</td>
+<td>no</td>
+<td>Stream name, <code>[a-z0-9_-]{1,64}</code>.</td>
+</tr>
+<tr>
+<td><code>key</code></td>
+<td>string</td>
+<td>no</td>
+<td>Partition key, <code>[A-Za-z0-9._:@+-]{1,128}</code>, not <code>.</code> or <code>..</code>.</td>
+</tr>
+<tr>
+<td><code>payload</code></td>
+<td>any JSON value</td>
+<td>no</td>
+<td>The recorded data: object, string, array, number, bool or null.</td>
+</tr>
+<tr>
+<td><code>meta</code></td>
+<td>object</td>
+<td>yes</td>
+<td>Optional transport or encoding metadata, for example <code>{"encoding": "base64"}</code> for a string-encoded binary payload.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="hhsealjson"><code>HH.seal.json</code><a class="headerlink" href="#hhsealjson" title="Permanent link">&para;</a></h2>
+<p>Written when an hour is sealed; it describes the <code>.jsonl.zst</code> next to it.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>file</code></td>
+<td>string</td>
+<td>Name of the sealed file, <code>{HH}.jsonl.zst</code>.</td>
+</tr>
+<tr>
+<td><code>stream</code></td>
+<td>string</td>
+<td>Stream of the hour.</td>
+</tr>
+<tr>
+<td><code>key</code></td>
+<td>string</td>
+<td>Key of the hour.</td>
+</tr>
+<tr>
+<td><code>day</code></td>
+<td>string</td>
+<td>UTC day, <code>YYYY-MM-DD</code>.</td>
+</tr>
+<tr>
+<td><code>hour</code></td>
+<td>string</td>
+<td>UTC hour, <code>HH</code>.</td>
+</tr>
+<tr>
+<td><code>lines</code></td>
+<td>integer</td>
+<td>Number of records in the hour.</td>
+</tr>
+<tr>
+<td><code>content_bytes</code></td>
+<td>integer</td>
+<td>Size of the uncompressed JSON Lines bytes.</td>
+</tr>
+<tr>
+<td><code>content_sha256</code></td>
+<td>string</td>
+<td>SHA-256 over exactly those uncompressed bytes.</td>
+</tr>
+<tr>
+<td><code>zst_bytes</code></td>
+<td>integer</td>
+<td>Size of the compressed file.</td>
+</tr>
+<tr>
+<td><code>zst_sha256</code></td>
+<td>string</td>
+<td>SHA-256 over the compressed file's bytes.</td>
+</tr>
+<tr>
+<td><code>first_seq</code></td>
+<td>integer</td>
+<td><code>seq</code> of the first record.</td>
+</tr>
+<tr>
+<td><code>last_seq</code></td>
+<td>integer</td>
+<td><code>seq</code> of the last record.</td>
+</tr>
+<tr>
+<td><code>first_t</code></td>
+<td>integer</td>
+<td><code>t</code> of the first record.</td>
+</tr>
+<tr>
+<td><code>last_t</code></td>
+<td>integer</td>
+<td><code>t</code> of the last record.</td>
+</tr>
+<tr>
+<td><code>level</code></td>
+<td>integer</td>
+<td>zstd level used.</td>
+</tr>
+<tr>
+<td><code>window_log</code></td>
+<td>integer</td>
+<td>zstd window log used.</td>
+</tr>
+<tr>
+<td><code>cpu_s</code></td>
+<td>number</td>
+<td>Sealer CPU seconds used.</td>
+</tr>
+<tr>
+<td><code>wall_s</code></td>
+<td>number</td>
+<td>Sealer wall-clock seconds.</td>
+</tr>
+<tr>
+<td><code>sealed_at</code></td>
+<td>integer</td>
+<td>UTC milliseconds when the seal finished.</td>
+</tr>
+<tr>
+<td><code>sealer</code></td>
+<td>string</td>
+<td>rawseal version that sealed the hour.</td>
+</tr>
+</tbody>
+</table>
+<p><code>content_sha256</code> is over the uncompressed bytes, <code>zst_sha256</code> over the compressed bytes.
+Both are checked again when the daily manifest is built.</p>
+<p>After <code>rawseal seal --adopt-orphans</code> has rebuilt a <code>seal.json</code> whose original was lost,
+that file additionally carries <code>"adopted": true</code>, and its <code>level</code> and <code>window_log</code> are
+<code>null</code> — the compression parameters cannot be read back from the compressed file alone.
+Its content hash, line count and <code>seq</code>/<code>t</code> bounds describe what is on disk now and were
+never compared with the original data.</p>
+<h2 id="the-daily-manifest">The daily manifest<a class="headerlink" href="#the-daily-manifest" title="Permanent link">&para;</a></h2>
+<p><code>manifests/{YYYY-MM-DD}.json</code> is written once the UTC day has ended, every closed hour of
+that day is sealed, and every earlier day with archive files has its own manifest. It never
+changes afterwards. The <code>.sha256</code> file next to it holds <code>&lt;digest&gt;  &lt;name&gt;\n</code> — the SHA-256
+of the manifest file's exact bytes.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>version</code></td>
+<td>integer</td>
+<td>Manifest format version, <code>1</code> today. See "What may change".</td>
+</tr>
+<tr>
+<td><code>day</code></td>
+<td>string</td>
+<td>UTC day the manifest covers, <code>YYYY-MM-DD</code>.</td>
+</tr>
+<tr>
+<td><code>created_at</code></td>
+<td>integer</td>
+<td>UTC milliseconds when the manifest was built.</td>
+</tr>
+<tr>
+<td><code>provisional</code></td>
+<td>bool</td>
+<td><code>true</code> only for a snapshot of a day that has not ended.</td>
+</tr>
+<tr>
+<td><code>files</code></td>
+<td>array</td>
+<td>One entry per sealed hour file; see below.</td>
+</tr>
+<tr>
+<td><code>totals</code></td>
+<td>object</td>
+<td>Day totals; see below.</td>
+</tr>
+<tr>
+<td><code>completeness</code></td>
+<td>object</td>
+<td>What the scan found; see below.</td>
+</tr>
+<tr>
+<td><code>stats</code></td>
+<td>object</td>
+<td>Per-stream statistics; see below.</td>
+</tr>
+<tr>
+<td><code>prev</code></td>
+<td>object or null</td>
+<td>Chain link to the previous manifest; see below.</td>
+</tr>
+</tbody>
+</table>
+<p><code>prev.sha256</code> covers the exact bytes of the previous day's manifest file, byte for byte.
+The <code>.sha256</code> sidecar file contains the same digest for the newest manifest; keep a copy of
+it somewhere outside the store if you need to detect a removed newest manifest.</p>
+<h3 id="files-entry"><code>files[]</code> entry<a class="headerlink" href="#files-entry" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>path</code></td>
+<td>string</td>
+<td>Sealed file, relative to the store root (<code>raw/{stream}/{key}/{day}/{HH}.jsonl.zst</code>).</td>
+</tr>
+<tr>
+<td><code>stream</code></td>
+<td>string</td>
+<td>Stream of the hour.</td>
+</tr>
+<tr>
+<td><code>key</code></td>
+<td>string</td>
+<td>Key of the hour.</td>
+</tr>
+<tr>
+<td><code>hour</code></td>
+<td>string</td>
+<td>UTC hour, <code>HH</code>.</td>
+</tr>
+<tr>
+<td><code>lines</code></td>
+<td>integer</td>
+<td>Records actually counted in the file (not copied from <code>seal.json</code>).</td>
+</tr>
+<tr>
+<td><code>first_seq</code></td>
+<td>integer</td>
+<td><code>seq</code> of the first record.</td>
+</tr>
+<tr>
+<td><code>last_seq</code></td>
+<td>integer</td>
+<td><code>seq</code> of the last record.</td>
+</tr>
+<tr>
+<td><code>first_t</code></td>
+<td>integer</td>
+<td><code>t</code> of the first record.</td>
+</tr>
+<tr>
+<td><code>last_t</code></td>
+<td>integer</td>
+<td><code>t</code> of the last record.</td>
+</tr>
+<tr>
+<td><code>bytes</code></td>
+<td>integer</td>
+<td>Size of the <code>.jsonl.zst</code> file.</td>
+</tr>
+<tr>
+<td><code>sha256</code></td>
+<td>string</td>
+<td>SHA-256 over the <code>.jsonl.zst</code> file's bytes.</td>
+</tr>
+<tr>
+<td><code>content_bytes</code></td>
+<td>integer</td>
+<td>Uncompressed size.</td>
+</tr>
+<tr>
+<td><code>content_sha256</code></td>
+<td>string</td>
+<td>SHA-256 over the uncompressed bytes.</td>
+</tr>
+<tr>
+<td><code>level</code></td>
+<td>integer</td>
+<td>zstd level used.</td>
+</tr>
+<tr>
+<td><code>window_log</code></td>
+<td>integer</td>
+<td>zstd window log used.</td>
+</tr>
+<tr>
+<td><code>seal_meta</code></td>
+<td>string</td>
+<td>Path of the <code>.seal.json</code>, relative to the store root.</td>
+</tr>
+<tr>
+<td><code>seal_meta_sha256</code></td>
+<td>string</td>
+<td>SHA-256 over the <code>.seal.json</code> file's bytes.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="totals"><code>totals</code><a class="headerlink" href="#totals" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>files</code></td>
+<td>integer</td>
+<td>Number of entries in <code>files</code>.</td>
+</tr>
+<tr>
+<td><code>lines</code></td>
+<td>integer</td>
+<td>Sum of <code>lines</code>.</td>
+</tr>
+<tr>
+<td><code>bytes</code></td>
+<td>integer</td>
+<td>Sum of compressed sizes.</td>
+</tr>
+<tr>
+<td><code>content_bytes</code></td>
+<td>integer</td>
+<td>Sum of uncompressed sizes.</td>
+</tr>
+<tr>
+<td><code>first_seq</code></td>
+<td>integer or null</td>
+<td>First <code>seq</code> of the day; null for a day without events.</td>
+</tr>
+<tr>
+<td><code>last_seq</code></td>
+<td>integer or null</td>
+<td>Last <code>seq</code> of the day; null for a day without events.</td>
+</tr>
+<tr>
+<td><code>first_t</code></td>
+<td>integer or null</td>
+<td>First <code>t</code> of the day.</td>
+</tr>
+<tr>
+<td><code>last_t</code></td>
+<td>integer or null</td>
+<td>Last <code>t</code> of the day.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="completeness"><code>completeness</code><a class="headerlink" href="#completeness" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>complete</code></td>
+<td>bool</td>
+<td>False if any of <code>duplicates</code>, <code>out_of_order</code>, <code>missing_seq</code>, <code>t_backwards</code>, <code>missing_required_hours</code> or <code>problems</code> is non-empty/non-zero. <code>restarts</code>, <code>restart_skips</code>, <code>crash_skips</code> and <code>downtime</code> do not make a day incomplete — they are explained history.</td>
+</tr>
+<tr>
+<td><code>duplicates</code></td>
+<td>integer</td>
+<td>Events seen more than once across the day's files.</td>
+</tr>
+<tr>
+<td><code>out_of_order</code></td>
+<td>integer</td>
+<td>Events whose <code>seq</code> is below the running maximum.</td>
+</tr>
+<tr>
+<td><code>missing_seq</code></td>
+<td>array</td>
+<td><code>[first, last]</code> pairs of sequence ranges never written and never explained.</td>
+</tr>
+<tr>
+<td><code>restart_skips</code></td>
+<td>array</td>
+<td><code>[first, last]</code> pairs of sequence ranges skipped by a writer restart (a new writer always reserves a fresh block of sequence numbers).</td>
+</tr>
+<tr>
+<td><code>crash_skips</code></td>
+<td>array</td>
+<td><code>[first, last]</code> pairs of sequence ranges a crashed writer left on disk past its last confirmed flush (kept only in <code>unflushed="keep"</code> mode; in <code>"trim"</code> mode those lines are cut instead).</td>
+</tr>
+<tr>
+<td><code>restarts</code></td>
+<td>array</td>
+<td><code>seq</code> values at which a writer restart was detected.</td>
+</tr>
+<tr>
+<td><code>downtime</code></td>
+<td>array</td>
+<td>Objects <code>{"from_t": ..., "to_t": ..., "ms": ...}</code>: time spans with no recorder running, detected from the event before a restart to the restart itself.</td>
+</tr>
+<tr>
+<td><code>downtime_ms</code></td>
+<td>integer</td>
+<td>Sum of the <code>ms</code> above.</td>
+</tr>
+<tr>
+<td><code>t_backwards</code></td>
+<td>integer</td>
+<td>Events whose <code>t</code> is below the running maximum.</td>
+</tr>
+<tr>
+<td><code>missing_required_hours</code></td>
+<td>object</td>
+<td>Streams with hours that have no sealed file, when required streams were configured.</td>
+</tr>
+<tr>
+<td><code>problems</code></td>
+<td>array</td>
+<td>Human-readable problems found while scanning, one string each.</td>
+</tr>
+</tbody>
+</table>
+<p>A restart explains the sequence gap it causes: the skipped range sits immediately <strong>before</strong>
+a <code>restarts</code> entry (the fresh writer block starts at that entry's <code>seq</code>) and is listed in
+<code>restart_skips</code>, not a loss. A gap with no restart behind it is a real hole and lands
+in <code>missing_seq</code>, unless the crashed writer had left those lines unconfirmed and the store
+runs in <code>keep</code> mode, which puts them in <code>crash_skips</code>.</p>
+<h4 id="rawrestart_skipsjson"><code>raw/.restart_skips.json</code><a class="headerlink" href="#rawrestart_skipsjson" title="Permanent link">&para;</a></h4>
+<p>Written by <code>RawWriter</code> at startup, before it can store an event. A writer that stopped
+before it confirmed an event leaves sequence numbers that the flush marker no longer
+matches; the next writer records the reserved-but-unconfirmed range there, as
+<code>{"ranges": [[first, last], ...]}</code> with sorted <code>[first, last]</code> integer pairs. Ranges the
+new writer itself covers are dropped, so the file never explains numbers that stand for
+real events. Daily manifests copy the surviving ranges into the manifest's
+<code>completeness.restart_skips</code> (also when no restart event such as <code>writer_start</code> follows —
+only that event gives a manifest the time of the restart). A range in
+<code>.restart_skips.json</code> that sits inside a day's covered span therefore explains a
+<code>missing_seq</code> hole as skipped history, exactly like a <code>restarts</code> entry does.</p>
+<h3 id="stats-per-stream"><code>stats</code> (per stream)<a class="headerlink" href="#stats-per-stream" title="Permanent link">&para;</a></h3>
+<p>The object maps each stream name to:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>lines</code></td>
+<td>integer</td>
+<td>Records of the stream on that day.</td>
+</tr>
+<tr>
+<td><code>content_bytes</code></td>
+<td>integer</td>
+<td>Uncompressed bytes of the stream.</td>
+</tr>
+<tr>
+<td><code>zst_bytes</code></td>
+<td>integer</td>
+<td>Compressed bytes of the stream.</td>
+</tr>
+<tr>
+<td><code>ratio</code></td>
+<td>number or null</td>
+<td><code>content_bytes / zst_bytes</code>, rounded; null with no bytes.</td>
+</tr>
+<tr>
+<td><code>events_per_s_avg</code></td>
+<td>number</td>
+<td>Lines divided by 86400.</td>
+</tr>
+<tr>
+<td><code>events_per_s_peak_hour</code></td>
+<td>number</td>
+<td>Busiest hour's lines divided by 3600.</td>
+</tr>
+<tr>
+<td><code>events_per_s_p99</code></td>
+<td>number</td>
+<td>99th percentile of per-second counts.</td>
+</tr>
+<tr>
+<td><code>events_per_s_max</code></td>
+<td>integer</td>
+<td>Busiest per-second count.</td>
+</tr>
+<tr>
+<td><code>lines_by_key</code></td>
+<td>object</td>
+<td>Lines per key of the stream.</td>
+</tr>
+<tr>
+<td><code>seal_cpu_s</code></td>
+<td>number</td>
+<td>Sealer CPU seconds spent on the stream's hours.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="prev"><code>prev</code><a class="headerlink" href="#prev" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>day</code></td>
+<td>string</td>
+<td>UTC day of the previous manifest.</td>
+</tr>
+<tr>
+<td><code>sha256</code></td>
+<td>string</td>
+<td>SHA-256 over the exact bytes of that manifest file.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="how-to-check-a-day-step-by-step">How to check a day, step by step<a class="headerlink" href="#how-to-check-a-day-step-by-step" title="Permanent link">&para;</a></h2>
+<p>With standard tools only (<code>sha256sum</code>, <code>zstd</code>, <code>jq</code>), for one day <code>DAY</code> in a store at
+<code>STORE</code>. Every step proves one thing and says what it does not. A step that fails ends with an
+exit status other than 0. In a bash script, put <code>set -eo pipefail</code> in front to stop at the first one.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nv">STORE</span><span class="o">=</span>/path/to/store
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nv">DAY</span><span class="o">=</span><span class="m">2026</span>-01-15
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="nb">cd</span><span class="w"> </span><span class="s2">"</span><span class="nv">$STORE</span><span class="s2">/manifests"</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="c1"># 1. The manifest file matches its published digest.</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="c1">#    Proves: these manifest bytes are the ones published for the day.</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="c1">#    Does not prove: that this is the newest manifest.</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>sha256sum<span class="w"> </span>-c<span class="w"> </span><span class="s2">"</span><span class="nv">$DAY</span><span class="s2">.json.sha256"</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="c1"># 2. The chain link points at the real previous manifest.</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="c1">#    Proves: the previous day's manifest bytes are unchanged since this manifest was built.</span>
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="c1">#    Does not prove: that the previous manifest was not replaced together with this one</span>
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="c1">#    (a whole chain rewritten in order stays self-consistent; step 1 per day from an</span>
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="c1">#    outside copy of the digests closes that).</span>
+<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="c1">#    The first manifest of a store has "prev": null; skip the comparison for it.</span>
+<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.prev // "null"'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DAY</span><span class="s2">.json"</span><span class="k">)</span><span class="s2">"</span><span class="w"> </span>!<span class="o">=</span><span class="w"> </span><span class="s2">"null"</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
+<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a><span class="w">  </span><span class="nv">PREV</span><span class="o">=</span><span class="k">$(</span>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.prev.day'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DAY</span><span class="s2">.json"</span><span class="k">)</span>
+<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a><span class="w">  </span><span class="nv">GOT</span><span class="o">=</span><span class="k">$(</span>sha256sum<span class="w"> </span><span class="s2">"</span><span class="nv">$PREV</span><span class="s2">.json"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>cut<span class="w"> </span>-d<span class="s1">' '</span><span class="w"> </span>-f1<span class="k">)</span>
+<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="s2">"</span><span class="nv">$GOT</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.prev.sha256'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$DAY</span><span class="s2">.json"</span><span class="k">)</span><span class="s2">"</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"prev </span><span class="nv">$PREV</span><span class="s2">: OK"</span>
+<a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a><span class="w">  </span><span class="k">else</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"prev </span><span class="nv">$PREV</span><span class="s2">: DIFFERENT"</span><span class="p">;</span><span class="w"> </span>false<span class="p">;</span><span class="w"> </span><span class="k">fi</span>
+<a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a><span class="k">else</span>
+<a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a><span class="w">  </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"first day: no previous manifest"</span>
+<a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a><span class="k">fi</span>
+<a id="__codelineno-2-24" name="__codelineno-2-24" href="#__codelineno-2-24"></a>
+<a id="__codelineno-2-25" name="__codelineno-2-25" href="#__codelineno-2-25"></a><span class="c1"># 3. Every sealed file matches the hash in the manifest. Compares, does not print.</span>
+<a id="__codelineno-2-26" name="__codelineno-2-26" href="#__codelineno-2-26"></a><span class="c1">#    Proves: the compressed archive bytes are the ones the manifest describes.</span>
+<a id="__codelineno-2-27" name="__codelineno-2-27" href="#__codelineno-2-27"></a><span class="nb">cd</span><span class="w"> </span><span class="s2">"</span><span class="nv">$STORE</span><span class="s2">"</span>
+<a id="__codelineno-2-28" name="__codelineno-2-28" href="#__codelineno-2-28"></a>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.files[] | "\(.sha256)  \(.path)"'</span><span class="w"> </span><span class="s2">"manifests/</span><span class="nv">$DAY</span><span class="s2">.json"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>sha256sum<span class="w"> </span>-c
+<a id="__codelineno-2-29" name="__codelineno-2-29" href="#__codelineno-2-29"></a>
+<a id="__codelineno-2-30" name="__codelineno-2-30" href="#__codelineno-2-30"></a><span class="c1"># 4. Every hour decompresses cleanly and its uncompressed bytes match the content hash.</span>
+<a id="__codelineno-2-31" name="__codelineno-2-31" href="#__codelineno-2-31"></a><span class="c1">#    Proves: the records can be read back and were not changed after sealing.</span>
+<a id="__codelineno-2-32" name="__codelineno-2-32" href="#__codelineno-2-32"></a>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.files[] | "\(.content_sha256) \(.path)"'</span><span class="w"> </span><span class="s2">"manifests/</span><span class="nv">$DAY</span><span class="s2">.json"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span><span class="k">while</span><span class="w"> </span><span class="nb">read</span><span class="w"> </span>-r<span class="w"> </span>want<span class="w"> </span>f<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<a id="__codelineno-2-33" name="__codelineno-2-33" href="#__codelineno-2-33"></a><span class="w">  </span><span class="nv">got</span><span class="o">=</span><span class="k">$(</span>zstd<span class="w"> </span>-dc<span class="w"> </span><span class="s2">"</span><span class="nv">$f</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>sha256sum<span class="w"> </span><span class="p">|</span><span class="w"> </span>cut<span class="w"> </span>-d<span class="s1">' '</span><span class="w"> </span>-f1<span class="k">)</span>
+<a id="__codelineno-2-34" name="__codelineno-2-34" href="#__codelineno-2-34"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="s2">"</span><span class="nv">$got</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"</span><span class="nv">$want</span><span class="s2">"</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$f</span><span class="s2">: OK"</span><span class="p">;</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$f</span><span class="s2">: DIFFERENT"</span><span class="p">;</span><span class="w"> </span><span class="nb">exit</span><span class="w"> </span><span class="m">1</span><span class="p">;</span><span class="w"> </span><span class="k">fi</span>
+<a id="__codelineno-2-35" name="__codelineno-2-35" href="#__codelineno-2-35"></a><span class="k">done</span>
+<a id="__codelineno-2-36" name="__codelineno-2-36" href="#__codelineno-2-36"></a>
+<a id="__codelineno-2-37" name="__codelineno-2-37" href="#__codelineno-2-37"></a><span class="c1"># 5. Record counts and sequence bounds agree with the manifest.</span>
+<a id="__codelineno-2-38" name="__codelineno-2-38" href="#__codelineno-2-38"></a><span class="c1">#    Proves: no line was added to or removed from a manifest-listed hour after the</span>
+<a id="__codelineno-2-39" name="__codelineno-2-39" href="#__codelineno-2-39"></a><span class="c1">#    manifest was built.</span>
+<a id="__codelineno-2-40" name="__codelineno-2-40" href="#__codelineno-2-40"></a><span class="c1">#    Does not prove: that every hour file on disk is in the manifest — an hour file the</span>
+<a id="__codelineno-2-41" name="__codelineno-2-41" href="#__codelineno-2-41"></a><span class="c1">#    manifest does not know about is not walked here. Compare the files below `raw/` with</span>
+<a id="__codelineno-2-42" name="__codelineno-2-42" href="#__codelineno-2-42"></a><span class="c1">#    `.files[].path` (or use `rawseal verify`) to close that.</span>
+<a id="__codelineno-2-43" name="__codelineno-2-43" href="#__codelineno-2-43"></a>jq<span class="w"> </span>-r<span class="w"> </span><span class="s1">'.files[] | "\(.lines) \(.first_seq) \(.last_seq) \(.path)"'</span><span class="w"> </span><span class="s2">"manifests/</span><span class="nv">$DAY</span><span class="s2">.json"</span><span class="w"> </span><span class="p">|</span>
+<a id="__codelineno-2-44" name="__codelineno-2-44" href="#__codelineno-2-44"></a><span class="k">while</span><span class="w"> </span><span class="nb">read</span><span class="w"> </span>-r<span class="w"> </span>want_lines<span class="w"> </span>want_first<span class="w"> </span>want_last<span class="w"> </span>f<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<a id="__codelineno-2-45" name="__codelineno-2-45" href="#__codelineno-2-45"></a><span class="w">  </span><span class="nv">out</span><span class="o">=</span><span class="k">$(</span>zstd<span class="w"> </span>-dc<span class="w"> </span><span class="s2">"</span><span class="nv">$f</span><span class="s2">"</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>jq<span class="w"> </span>-r<span class="w"> </span>-s<span class="w"> </span><span class="s1">'"\(length) \(.[0].seq) \(.[-1].seq)"'</span><span class="k">)</span>
+<a id="__codelineno-2-46" name="__codelineno-2-46" href="#__codelineno-2-46"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="s2">"</span><span class="nv">$out</span><span class="s2">"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"</span><span class="nv">$want_lines</span><span class="s2"> </span><span class="nv">$want_first</span><span class="s2"> </span><span class="nv">$want_last</span><span class="s2">"</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$f</span><span class="s2">: OK"</span>
+<a id="__codelineno-2-47" name="__codelineno-2-47" href="#__codelineno-2-47"></a><span class="w">  </span><span class="k">else</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$f</span><span class="s2">: DIFFERENT (</span><span class="nv">$out</span><span class="s2">, expected </span><span class="nv">$want_lines</span><span class="s2"> </span><span class="nv">$want_first</span><span class="s2"> </span><span class="nv">$want_last</span><span class="s2">)"</span><span class="p">;</span><span class="w"> </span><span class="nb">exit</span><span class="w"> </span><span class="m">1</span><span class="p">;</span><span class="w"> </span><span class="k">fi</span>
+<a id="__codelineno-2-48" name="__codelineno-2-48" href="#__codelineno-2-48"></a><span class="k">done</span>
+<a id="__codelineno-2-49" name="__codelineno-2-49" href="#__codelineno-2-49"></a>
+<a id="__codelineno-2-50" name="__codelineno-2-50" href="#__codelineno-2-50"></a><span class="c1"># 6. The day as a whole has no unexplained holes.</span>
+<a id="__codelineno-2-51" name="__codelineno-2-51" href="#__codelineno-2-51"></a><span class="c1">#    Proves: the scanner that built the manifest found no duplicate, reordered or missing</span>
+<a id="__codelineno-2-52" name="__codelineno-2-52" href="#__codelineno-2-52"></a><span class="c1">#    sequence numbers, and no unexplained problem.</span>
+<a id="__codelineno-2-53" name="__codelineno-2-53" href="#__codelineno-2-53"></a>jq<span class="w"> </span>-e<span class="w"> </span><span class="s1">'.completeness.complete and</span>
+<a id="__codelineno-2-54" name="__codelineno-2-54" href="#__codelineno-2-54"></a><span class="s1">       (.completeness.duplicates == 0) and (.completeness.out_of_order == 0) and</span>
+<a id="__codelineno-2-55" name="__codelineno-2-55" href="#__codelineno-2-55"></a><span class="s1">       (.completeness.missing_seq == []) and (.completeness.t_backwards == 0) and</span>
+<a id="__codelineno-2-56" name="__codelineno-2-56" href="#__codelineno-2-56"></a><span class="s1">       (.completeness.problems == [])'</span><span class="w"> </span><span class="s2">"manifests/</span><span class="nv">$DAY</span><span class="s2">.json"</span>
+</code></pre></div>
+<p>What checking cannot see from the store alone: a removed newest manifest (step 2 links
+backwards, so nothing points forward at the newest one) — keep each day's <code>.sha256</code> file
+outside the store to cover that; and events the recorder never received (the store proves
+what arrived, not what the world produced).</p>
+<h2 id="what-may-change">What may change<a class="headerlink" href="#what-may-change" title="Permanent link">&para;</a></h2>
+<p><code>version</code> is <code>1</code> today. Manifests are immutable, so a file written by an older version
+keeps that version for ever; a new rawseal may write a higher version for new days.</p>
+<ul>
+<li>A reader must ignore fields it does not know, in the manifest and in <code>seal.json</code>.
+    New fields are added without bumping <code>version</code> when they only describe more of the
+    same data; <code>version</code> is bumped when a field changes meaning or a rule changes.</li>
+<li>A record's envelope is fixed: <code>seq</code> and <code>t</code> first, <code>payload</code> and <code>meta</code> as above.
+    Anything inside <code>payload</code> is the sender's business.</li>
+<li>Files are never rewritten in place: an hour moves <code>.part</code> → <code>.jsonl</code> → <code>.jsonl.zst</code>
+    with its <code>.seal.json</code>, and manifests are published once. A file you have hashed stays
+    byte-identical unless something is wrong.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT License
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["content.action.edit","content.code.copy","navigation.sections","navigation.top","search.highlight"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>
