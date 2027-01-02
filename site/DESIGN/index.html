@@ -1,0 +1,921 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Record raw event streams on one machine; lose nothing that was flushed, and prove the archive is intact">
+      
+      
+      
+        <link rel="canonical" href="https://javadzareei.github.io/rawseal/DESIGN/">
+      
+      
+      
+      
+        <link rel="prev" href="./..">
+      
+      
+        <link rel="next" href="../FORMAT/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>Design and architecture - rawseal</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="rawseal" class="md-header__button md-logo" aria-label="rawseal" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            rawseal
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Design and architecture
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/javadzareei/rawseal" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    javadzareei/rawseal
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="rawseal" class="md-nav__button md-logo" aria-label="rawseal" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+
+    </a>
+    rawseal
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/javadzareei/rawseal" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    javadzareei/rawseal
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design and architecture
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Design and architecture
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#goals" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Goals
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#core-invariants" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Core invariants
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Core invariants">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-global-monotonic-sequence-seqallocator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Global monotonic sequence (<code>SeqAllocator</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-non-decreasing-receive-time-t" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Non-decreasing receive time (<code>t</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-per-store-locking-closed-hour-immutability-and-startup-repair" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Per-store locking, closed-hour immutability, and startup repair
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-durable-flush-horizon-stateflushedjson" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Durable flush horizon (<code>state/flushed.json</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-sealer-state-machine-rawsealsealerpy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Sealer state machine (<code>rawseal/sealer.py</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-streaming-readers-rawsealreaderpy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        6. Streaming readers (<code>rawseal/reader.py</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-hash-chained-daily-manifests-rawsealmanifestpy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        7. Hash-chained daily manifests (<code>rawseal/manifest.py</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#8-checks-of-foreign-files-rawsealcheckpy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        8. Checks of foreign files (<code>rawseal/check.py</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#failure-and-publication-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Failure and publication boundaries
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../FORMAT/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Format
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../low-volume-demo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  A small demo of the checks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#goals" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Goals
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#core-invariants" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Core invariants
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Core invariants">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-global-monotonic-sequence-seqallocator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Global monotonic sequence (<code>SeqAllocator</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-non-decreasing-receive-time-t" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Non-decreasing receive time (<code>t</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-per-store-locking-closed-hour-immutability-and-startup-repair" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Per-store locking, closed-hour immutability, and startup repair
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-durable-flush-horizon-stateflushedjson" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Durable flush horizon (<code>state/flushed.json</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-sealer-state-machine-rawsealsealerpy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Sealer state machine (<code>rawseal/sealer.py</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-streaming-readers-rawsealreaderpy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        6. Streaming readers (<code>rawseal/reader.py</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-hash-chained-daily-manifests-rawsealmanifestpy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        7. Hash-chained daily manifests (<code>rawseal/manifest.py</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#8-checks-of-foreign-files-rawsealcheckpy" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        8. Checks of foreign files (<code>rawseal/check.py</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#failure-and-publication-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Failure and publication boundaries
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+    <a href="https://github.com/javadzareei/rawseal/edit/main/docs/DESIGN.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <span aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-pen" viewBox="0 0 24 24"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>
+      </span>
+      <span class="md-visually-hidden">Edit this page</span>
+    </a>
+  
+  
+
+
+<h1 id="rawseal-design">rawseal Design<a class="headerlink" href="#rawseal-design" title="Permanent link">&para;</a></h1>
+<p>This document describes the architecture, durability invariants, and failure-recovery rules of <code>rawseal</code> 0.1.0. What is actually in each file — fields, types and hashes — is specified in <a href="../FORMAT/">FORMAT.md</a>; this page explains why.</p>
+<h2 id="goals">Goals<a class="headerlink" href="#goals" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Zero-daemon local durability</strong>: write raw event feeds directly to the POSIX filesystem with no broker or database required.</li>
+<li><strong>Exact deterministic replay</strong>: merge any subset of streams and partition keys in exact global receive order across live (<code>.jsonl.part</code>), closed (<code>.jsonl</code>), and sealed (<code>.jsonl.zst</code>) files.</li>
+<li><strong>Tamper evidence, with a digest kept outside the store</strong>: seal closed hours once, verify compressed output by full decompression before deleting uncompressed originals, and chain daily manifests by SHA-256.</li>
+<li><strong>Bounded memory</strong>: stream both writing, sealing, verification, batch reading, and live tailing in fixed-size chunks, even when individual events exceed 1 MiB.</li>
+</ol>
+<h2 id="core-invariants">Core invariants<a class="headerlink" href="#core-invariants" title="Permanent link">&para;</a></h2>
+<h3 id="1-global-monotonic-sequence-seqallocator">1. Global monotonic sequence (<code>SeqAllocator</code>)<a class="headerlink" href="#1-global-monotonic-sequence-seqallocator" title="Permanent link">&para;</a></h3>
+<p>Every event receives a strictly increasing integer <code>seq</code>. To avoid an <code>fsync</code> on every event, <code>SeqAllocator</code> reserves numbers in blocks (default <code>100_000</code>) and atomically writes the exclusive upper bound to <code>state/seq_hwm</code> (<code>tmp</code> + <code>fsync</code> + <code>os.replace</code> + <code>fsync_dir</code>) <strong>before</strong> handing out any number in that block. The file holds only the upper bound as ASCII digits (an empty file means 0); <code>SeqAllocator</code> and <code>verify_state()</code> reject any other content as a damaged state file naming <code>seq_hwm</code>.</p>
+<ul>
+<li>Within a single writer process run, <code>seq</code> is contiguous (<code>k, k+1, k+2, ...</code>).</li>
+<li>After a clean restart or crash (<code>SIGKILL</code>), the writer resumes at <code>max(seq_hwm, recovered_max_seq + 1, flushed_seq + 1)</code>.</li>
+<li>Unused numbers from the previous process's block appear as a jump immediately before a restart marker event (for example <code>{"event": "writer_start"}</code>). Daily manifests classify those jumps as <code>restart_skips</code> rather than <code>missing_seq</code>.</li>
+<li>The event is not needed for that. With a usable <code>flushed.json</code>, a starting writer adds <code>[last confirmed or recovered seq + 1, next seq - 1]</code> to <code>raw/.restart_skips.json</code> before it can store an event, and manifests report a jump inside such a range as <code>restart_skips</code> too. The range ends below the new writer's first number and starts above everything a flush confirmed, so an event that is lost later is still <code>missing_seq</code>. When the state files were lost and a writer starts at a lower number again, it first cuts every recorded range at that number, because those numbers now stand for events.</li>
+</ul>
+<h3 id="2-non-decreasing-receive-time-t">2. Non-decreasing receive time (<code>t</code>)<a class="headerlink" href="#2-non-decreasing-receive-time-t" title="Permanent link">&para;</a></h3>
+<p><code>RawWriter.append()</code> maintains <code>t_floor = max(clock.now_ms(), t_floor)</code>. If the wall clock steps backwards (for example due to NTP adjustment), <code>t</code> stays pinned at <code>t_floor</code> rather than decreasing.</p>
+<p>Because <code>t</code> never decreases along <code>seq</code>:
+- Every event in UTC hour <code>H</code> has strictly smaller <code>seq</code> than every event in hour <code>H + 1</code>.
+- Once the receive clock advances past hour <code>H</code>, no later event can ever belong to hour <code>H</code>, so <code>HH.jsonl.part</code> can be safely closed to read-only <code>HH.jsonl</code>.
+- Readers only need to k-way merge files within one UTC hour at a time, then advance to the next hour.</p>
+<h3 id="3-per-store-locking-closed-hour-immutability-and-startup-repair">3. Per-store locking, closed-hour immutability, and startup repair<a class="headerlink" href="#3-per-store-locking-closed-hour-immutability-and-startup-repair" title="Permanent link">&para;</a></h3>
+<p><code>RawWriter</code> acquires exclusive non-blocking <code>fcntl.flock</code> locks on <code>raw/.writer.lock</code> and <code>state/writer.lock</code> before inspecting or modifying any files (and releases the lock and any opened file descriptors if initialization fails). Once <code>close()</code> is called, the writer marks itself closed and rejects any subsequent <code>append()</code>, <code>flush()</code>, <code>flush_async()</code>, or <code>close_all()</code> with <code>ValueError</code>.</p>
+<p>Closed and sealed hours are immutable: <code>_HourFile</code> / <code>_file_for_id()</code> refuse to open <code>HH.jsonl.part</code> if <code>HH.jsonl</code> or <code>HH.jsonl.zst</code> already exists for that <code>(stream, key, day, hour)</code>, and <code>close_hour_file()</code> uses <code>os.link</code> + <code>os.unlink</code> so it never overwrites an existing <code>HH.jsonl</code>. <code>RawWriter.append()</code> validates timestamps, payload JSON serialization, and target hour availability before advancing <code>SeqAllocator</code> or <code>t_floor</code>, so a rejected event never leaks a sequence number or poisons <code>t_floor</code>. An explicit <code>t</code> more than <code>max_future_ms</code> (one hour by default) ahead of the clock is also rejected before anything changes: since <code>t</code> never decreases, one far-future timestamp would otherwise pin every later event to it.</p>
+<p>After a write or sync failure the writer is unusable; <code>close()</code> still releases its handles and locks, and then raises <code>ValueError</code> because events buffered since the last good flush were not written. Leaving a <code>with RawWriter(...)</code> block on an exception does not replace that exception with this one.</p>
+<p>Data and directory syncs go through <code>full_fsync()</code>, which uses <code>F_FULLFSYNC</code> where the platform has it (macOS, where plain <code>fsync</code> can leave data in the drive's cache) and falls back to <code>fsync</code>.</p>
+<p>On startup, <code>recover_parts()</code> scans leftover <code>.jsonl.part</code> files:</p>
+<ol>
+<li>Any trailing incomplete line (bytes after the final <code>\n</code>) is truncated and <code>fsync</code>'d using backward chunk scanning (handling lines of arbitrary length and skipping trailing blank lines). The file is opened with <code>O_NOFOLLOW</code>, made writable through that handle, and truncated with <code>ftruncate</code> on a second handle checked to be the same inode. Before a <code>.part</code> file is renamed, linked, or removed in step 3, its name is checked to still point at that inode.
+    With a usable <code>flushed.json</code> and the default <code>unflushed="trim"</code>, whole trailing lines whose <code>seq</code> is above the marker's <code>seq</code> are then cut too (read backwards from the end, since lines in one hour file are in <code>seq</code> order). They reached the disk, but no flush confirmed them, and a crash in the middle of a flush can leave some of them without lines of other keys that came before them. With <code>unflushed="keep"</code> they stay, and <code>[marker seq + 1, recovered max seq]</code> is added to <code>raw/.crash_gaps.json</code> instead.
+    Before that, the bytes past each file's confirmed size (<code>file_ends</code> in <code>flushed.json</code>) are parsed line by line, and the file is cut before the first line that cannot be read. File systems can leave zero-filled or stale blocks there after a power cut, and those may end in <code>\n</code>. A file of the marker's hour that <code>file_ends</code> does not list, or of a later hour, has a confirmed size of 0. For an earlier hour, or a marker without <code>file_ends</code>, the size is unknown and nothing is cut. An unreadable line that was confirmed, or may have been, raises <code>DamagedRecord</code> with the file and line number.</li>
+<li>High-water <code>max_seq</code> and <code>max_t</code> are recovered from repaired <code>.part</code> files and the newest two days of closed/sealed files (see "Failure and publication boundaries" for what this means when the state directory is lost).</li>
+<li>Each <code>.part</code> file is resolved deterministically:<ul>
+<li><code>deleted-empty</code>: empty after truncation -&gt; unlinked.</li>
+<li><code>reopened</code>: belongs to the current (or future) hour and no closed/sealed file exists -&gt; reopened in <code>_files</code> so it will still close automatically when the hour ends, even if no new events arrive for that stream.</li>
+<li><code>orphaned</code>: a closed or sealed file with other content already exists for the same hour -&gt; renamed to <code>.jsonl.part.orphan</code> for inspection.</li>
+<li><code>closed</code>: belongs to a past hour -&gt; <code>chmod 0444</code>, linked to <code>.jsonl</code> without overwriting, <code>.part</code> unlinked, and parent directory <code>fsync</code>'d. After a crash between the link and the unlink, the leftover <code>.part</code> name is only unlinked. If a sealer has archived the <code>.jsonl</code> in the meantime, this happens once the bytes of the <code>.part</code> file and of the archive match <code>seal.json</code>.</li>
+</ul>
+</li>
+</ol>
+<h3 id="4-durable-flush-horizon-stateflushedjson">4. Durable flush horizon (<code>state/flushed.json</code>)<a class="headerlink" href="#4-durable-flush-horizon-stateflushedjson" title="Permanent link">&para;</a></h3>
+<p><code>flush()</code>, <code>flush_async()</code>, <code>close_all()</code>, and <code>close()</code> serialize buffer snapshot (<code>_take</code>) and disk writes (<code>_write_locked</code>) under a single <code>_flush_lock</code> (always acquired before the short buffer <code>_lock</code>), so concurrent flushes cannot reorder events, regress <code>flushed.json</code>, or race on hour rollover.</p>
+<p>Buffered lines are written to open <code>.jsonl.part</code> descriptors with <code>os.write</code> and flushed to disk with <code>os.fsync</code>. Only after every file in the flush batch is durable does the writer atomically update <code>state/flushed.json</code> (via a unique temp file + <code>fsync</code> + <code>os.replace</code> + <code>fsync_dir</code>), advancing <code>flushed_seq</code> strictly monotonically. Past-hour files are moved to <code>.jsonl</code> only after that, so a closed or sealed file never holds lines past the horizon; after a crash those lines can only be in open <code>.part</code> files, where startup repair (section 3) finds them.</p>
+<p>If <code>flushed.json</code> exists but cannot be used (not JSON, not an object, or no integer <code>seq</code>), the writer recovers from the archive files as it would without a marker, logs a warning, and records the reason in <code>RawWriter.recovery.marker_error</code>.</p>
+<p><code>iter_events(..., state_dir=...)</code> and <code>rawseal cat</code> (which uses <code>&lt;store&gt;/state</code> unless <code>--include-unflushed</code> is given) read open <code>.jsonl.part</code> files only up to the marker's <code>seq</code>, so they leave out lines a running writer has written but not yet confirmed. Closed and sealed files are always read in full. <code>cat</code> warns and reads open files in full when there is no usable marker.</p>
+<p><code>TailReader.poll()</code> reads <code>flushed.json</code> <strong>before</strong> scanning directories. The marker includes committed byte positions for files in its UTC hour, so a live reader stops before uncommitted bytes. With older markers containing only sequence and time, the reader probes complete lines and keeps only positions and events through the recorded sequence. Each live file resumes from its last complete, durable line after a failed flush or writer restart.</p>
+<p>Final manifest publication serializes the manifest chain and takes a lock for the UTC day being finalized. The writer takes that same daily lock when opening a new hour file, so publishing an earlier day can overlap writes to a later day.</p>
+<h3 id="5-sealer-state-machine-rawsealsealerpy">5. Sealer state machine (<code>rawseal/sealer.py</code>)<a class="headerlink" href="#5-sealer-state-machine-rawsealsealerpy" title="Permanent link">&para;</a></h3>
+<p><code>seal_pending()</code> acquires an exclusive non-blocking <code>fcntl.flock</code> on <code>raw/.sealer.lock</code> for the duration of the pass (raising <code>InstanceLocked</code> if another sealer process is already active on the same <code>raw_dir</code>). It is safe to run alongside a live <code>RawWriter</code> because the writer only appends to <code>.jsonl.part</code> while the sealer only processes closed <code>.jsonl</code> files. An hour with a sealed file, its <code>seal.json</code> and nothing else needs no work. A pass compares only the names of such hours, so an idle pass stays fast however long the history is.</p>
+<p>For each closed <code>HH.jsonl</code> file:</p>
+<ol>
+<li>Stream-compress into a unique per-process temporary file (<code>HH.jsonl.zst.&lt;rand&gt;.tmp</code>) while computing the uncompressed SHA-256, non-empty line count, first/last <code>seq</code> and <code>t</code>, and validating that every non-empty line parses as a valid UTF-8 JSON object with integer <code>seq</code> and <code>t</code>.</li>
+<li>Reject files that do not end with <code>\n</code> or contain invalid JSON records (unlink the temp file and raise <code>SealError</code> before moving anything into place).</li>
+<li>Decompress the temporary archive from start to finish and verify that the decompressed SHA-256 and byte count exactly match step 1.</li>
+<li>Set <code>0444</code>, atomically replace <code>HH.jsonl.zst</code>, <code>fsync_dir</code>, and record the sealed file's <code>(dev, ino, size)</code>.</li>
+<li>Atomically write <code>HH.seal.json</code> (<code>0444</code>, via a unique temp file).</li>
+<li>Call <code>lock_files()</code>, which opens files and parent directories with <code>O_NOFOLLOW</code> (refusing symlinks) to apply <code>0444</code> and optional <code>Ownership</code> handoff with sticky bit (<code>01775</code>) on stream, key, and day directories.</li>
+<li>Confirm <code>HH.jsonl.zst</code> still has the exact <code>(dev, ino, size)</code> from step 4 before unlinking <code>HH.jsonl</code> and calling <code>fsync_dir</code>.</li>
+</ol>
+<p>Compression uses a window of at most 128 MiB (<code>window_log</code> 10 to 27), and every reader refuses a frame that needs a larger window. Archives sealed by older versions with a larger custom <code>window_log</code> need <code>zstd -d --long=N</code> or <code>rawseal.zst.decompressor(max_window_size=...)</code> to read.</p>
+<p>If a crash occurs at any step, the next <code>seal_pending()</code> call repairs it:
+- Leftover <code>.tmp</code> files (both legacy <code>*.tmp</code> and unique <code>*.&lt;rand&gt;.tmp</code>) are removed.
+- If <code>.jsonl</code>, <code>.jsonl.zst</code>, and <code>.seal.json</code> all exist and match both content and compressed hashes, the redundant <code>.jsonl</code> is unlinked; if they differ, both are kept and an error is reported.
+- If <code>.seal.json</code> cannot be parsed or lacks its sizes and hashes while <code>.jsonl</code> is still present, the sealed copy and <code>.seal.json</code> are removed and the hour is sealed again from <code>.jsonl</code>, reported once as a repair.
+- If <code>.jsonl</code> and <code>.jsonl.zst</code> exist without <code>.seal.json</code>, the unverified <code>.jsonl.zst</code> is removed and sealing is redone from <code>.jsonl</code>.</p>
+<h3 id="6-streaming-readers-rawsealreaderpy">6. Streaming readers (<code>rawseal/reader.py</code>)<a class="headerlink" href="#6-streaming-readers-rawsealreaderpy" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>iter_events()</code> groups readable files (<code>closed &gt; sealed &gt; part</code>) by UTC hour (using unbounded upper scans when <code>end_ms</code> is <code>None</code>, without clamping explicit timestamps to 2100) and performs an hourly <code>heapq.merge</code> keyed by <code>ev.seq</code>.</li>
+<li><code>TailReader</code> discovers active hour files by scanning existing day directories under each <code>(stream, key)</code> (bounded by <code>cur_hour</code> and the flush horizon, never enumerating empty calendar dates since 1970). It maintains one <code>_TailFile</code> per active hour file and drops entries that vanish before first open so <code>cur_hour</code> always advances cleanly. For uncompressed files it uses <code>os.pread</code> with a tracked byte offset and checks whether <code>.part</code> still exists <strong>before</strong> reading so a concurrent rotation to <code>.jsonl</code> never misses final bytes. For sealed <code>.jsonl.zst</code> files it opens a <code>SealedReader</code> (below) and reads incrementally up to <code>fill_bytes</code> per refill (or until at least one full line is decoded if a single line exceeds <code>fill_bytes</code>), avoiding whole-file decompression into RAM.</li>
+<li>After a damaged record (<code>DamagedRecord</code>), a record over the size limit (<code>RecordTooLong</code>) or a damaged end (<code>DamagedFile</code>: no final newline, or a sealed file that is cut off), a <code>TailReader</code> goes no further: every later <code>poll()</code> raises the error again, in a closed file and in a sealed one alike, so no later record is ever left out without an error. The records before the damage are returned first, and the error comes with the next <code>poll()</code>: all records of earlier hours, and those of the same hour up to the last good one before the damage. Where in its hour an unreadable record belongs is not known, so the other files of that hour are not read past that point. A sealed file's zstd stream cannot be read again, so its decompressed lines wait in the reader (at most one chunk) until they decode, and an error at the end is remembered. A failed read (<code>OSError</code>) is not damage: it is raised once, and the next <code>poll()</code> opens the file again and goes on where it stopped. Records read in the same chunk as an overlong record, just before it, are not returned, in either kind of file.</li>
+<li><code>stream_reader</code> of the <code>zstandard</code> package ends without an error in the middle of a cut-off file, which then looks like a shorter hour. Everything that reads a sealed file therefore goes through <code>SealedReader</code> in <code>rawseal/zst.py</code>: it follows the frames with <code>decompressobj()</code>, 256 bytes of input at a time so that a crafted file cannot fill the memory, and raises <code>DamagedFile</code> after the content before the cut.</li>
+</ul>
+<h3 id="7-hash-chained-daily-manifests-rawsealmanifestpy">7. Hash-chained daily manifests (<code>rawseal/manifest.py</code>)<a class="headerlink" href="#7-hash-chained-daily-manifests-rawsealmanifestpy" title="Permanent link">&para;</a></h3>
+<p><code>build_manifest()</code> validates <code>day</code> strictly as a calendar <code>YYYY-MM-DD</code>, refuses to persist a manifest with a <code>streams</code> filter (<code>write=True</code> requires full-store scope; use <code>write=False</code> / <code>--dry-run</code> for filtered inspection), refuses to overwrite an existing day (<code>FileExistsError</code>), refuses to backfill an earlier UTC day after a later day's manifest already exists (<code>ValueError</code>), and refuses to run (<code>NotReady</code>) while any <code>.part</code>, <code>.jsonl</code>, or <code>.tmp</code> file exists for the target UTC day. It then:</p>
+<ol>
+<li>Verifies every <code>.jsonl.zst</code> matches its <code>.seal.json</code> compressed digest and byte size.</li>
+<li>Links <code>prev</code> to the latest earlier manifest's <code>day</code> and SHA-256 digest, and continues the <code>seq</code> and <code>t</code> checks from that manifest's last values, even when days without data lie in between. If it has no last <code>seq</code> because its day was empty, the search goes back to the newest manifest that has one. A damaged manifest on the way ends the search and is listed as a problem: whether events are missing cannot be known, and a comparison with a still older day would call the damaged day's events missing. An earlier day after that manifest that has archive files but no manifest is listed as a problem, and a final manifest is refused while one exists, because a later manifest would leave it outside the chain for good.</li>
+<li>Performs a single hourly merged streaming pass over all sealed files to verify:<ul>
+<li>every non-empty line parses as a valid JSON object with integer <code>seq</code> and <code>t</code>,</li>
+<li>actual decompressed <code>lines</code>, <code>content_bytes</code>, <code>content_sha256</code>, <code>first_seq</code>, <code>last_seq</code>, <code>first_t</code>, and <code>last_t</code> match <code>.seal.json</code> (recording verified values in manifest entries and flagging mismatches as problems),</li>
+<li>zero duplicate <code>seq</code>, zero out-of-order <code>seq</code>, zero unexpected <code>missing_seq</code> gaps (allowing gaps only at configured restart events and inside ranges recorded in <code>raw/.restart_skips.json</code>, reported as <code>restart_skips</code>, and inside ranges recorded in <code>raw/.crash_gaps.json</code>, reported as <code>crash_skips</code>),</li>
+<li>recorder downtime: for each restart event, <code>downtime</code> records the time from the last event before it (on this day or in the previous manifest) to the restart itself, and <code>downtime_ms</code> adds them up. Downtime does not make a day incomplete, because nothing was lost from what was recorded, but it shows when nothing was being recorded,</li>
+<li>zero backward <code>t</code> jumps and all timestamps inside the UTC day (a file with events outside it gets one problem line with their count and the first and last <code>seq</code>),</li>
+<li>presence of any caller-configured <code>required_streams</code> in every active hour (an empty day with non-empty <code>required_streams</code> is marked <code>complete=False</code>; an empty day without <code>required_streams</code> produces a valid 0-file manifest),</li>
+<li>per-stream volume metrics (<code>events_per_s_avg</code>, <code>peak_hour</code>, <code>p99</code>, <code>max</code>, compression ratio).</li>
+</ul>
+</li>
+<li>Atomically writes immutable <code>manifests/{DAY}.json</code> (<code>0444</code>) and <code>manifests/{DAY}.json.sha256</code> (<code>0444</code>) via unique temp files.</li>
+</ol>
+<p><code>verify_chain()</code> verifies every manifest's JSON structure, <code>.sha256</code> sidecar, and <code>prev</code> chain links. By default it also reports prefix truncation if the earliest manifest on disk has a non-null <code>prev</code> link (callers that intentionally prune old head manifests can pass <code>allow_truncated_head=True</code>). <code>verify_files()</code> and <code>verify_entries()</code> confine all entry paths inside the store root (or optional <code>raw_dir</code>), rejecting path traversal and external symlinks. File hashing in manifests, the sealer, the writer, and <code>verify_entries()</code> goes through <code>sha256_file()</code>, which opens without following a final symlink and requires a regular file, so a symlinked archive file or sidecar is refused.</p>
+<h3 id="8-checks-of-foreign-files-rawsealcheckpy">8. Checks of foreign files (<code>rawseal/check.py</code>)<a class="headerlink" href="#8-checks-of-foreign-files-rawsealcheckpy" title="Permanent link">&para;</a></h3>
+<p><code>check_files()</code> reads JSON Lines files of other recorders and never touches a store. It has its own line reader, because the archive readers expect rawseal's file names, envelope and final newline and stop at the first damaged line, while a check has to go on and count.</p>
+<ul>
+<li>The first bytes decide between plain, gzip and Zstandard. Zstandard frames are followed one by one with <code>decompressobj()</code>, because a <code>stream_reader</code> ends without an error in the middle of a cut-off frame. Input goes in 256 bytes at a time, which bounds the output of one step to about 8 MiB. The record limit applies to every line.</li>
+<li>JSON numbers are kept as text, so numbers of any size stay exact and a quoted number equals a plain one. Times become integer nanoseconds.</li>
+<li>A number is compared with the one in the line before. A time is compared with the latest one so far, so small steps back within <code>--max-back</code> cannot add up unseen. After a step back is reported, the check goes on from the new value.</li>
+<li><code>low-volume</code> uses the median like <code>verify_volume()</code>. Files that were not read to their end are neither compared nor part of a baseline.</li>
+</ul>
+<h2 id="failure-and-publication-boundaries">Failure and publication boundaries<a class="headerlink" href="#failure-and-publication-boundaries" title="Permanent link">&para;</a></h2>
+<p>A write or sync failure poisons the writer instance. If the allocator returns a different sequence
+number from the one encoded in an event, <code>append()</code> raises <code>RuntimeError</code> before buffering it and
+also marks the writer as failed. Close the writer before reopening and recovering
+the durable on-disk state. The shutdown gate excludes racing appends from the final flush, and
+retiring hours remain tracked until both data and directory transitions are durable.</p>
+<p>Final manifest publication requires the UTC day to have ended. A final manifest serializes
+publication against new hour files, rechecks inventory, and places a durable day fence before
+creating the manifest and digest exclusively. If publication stops between those files, rebuilding
+with the original settings revalidates the snapshot before creating the missing digest.
+A provisional manifest has a separate filename and does not fence the day. Each provisional
+build replaces the earlier snapshot and its digest, so it can be rebuilt as the day grows.
+Verification reports checksum integrity and inventory completeness separately.</p>
+<p>The chain has no key and no fixed point outside the store. It shows that a manifest was changed or
+removed while the later ones stayed. It cannot show that the newest manifest was removed, or that
+somebody changed a sealed file and built every manifest from that day on again: the result is a valid
+chain. The fixed point is a digest (<code>manifests/{DAY}.json.sha256</code>) that is kept somewhere the recording
+account cannot write, for example in a commit on another host, a log or a timestamping service.
+<code>verify_anchors()</code> and <code>rawseal verify --anchors FILE</code> compare the manifests with such copies. Because each
+manifest holds the digest of the one before it, one matching digest fixes its day and all earlier manifests.
+On those days a file that no manifest lists could be served in place of a sealed one, so <code>verify --anchors</code>
+reports it as an error, and so it does a day with files between two manifests that has none itself.
+<code>anchored_through</code> in the JSON result names the last covered day, and only when nothing of this fails.
+<code>days_not_anchored</code> lists the days with a manifest or files that are not covered: the later ones, and those
+from before the first manifest. They are not an error, since the newest day is often not saved
+yet. Every manifest is read once for the chain and the saved digests; when it is opened again for its file
+list, it must still have the same digest. A saved digest without its manifest is an error, so a removed day is found as well. Every saved line is
+compared, not only the newest: a job that kept just one digest and replaced it each day would save the
+digest of a rebuilt chain as the new fixed point. rawseal writes no copy itself: a place
+that the recording account can write to would give false confidence.</p>
+<p>The writer's sequence floor comes from <code>state/seq_hwm</code>, <code>state/flushed.json</code> and the archive files.
+Of the archive files, only leftover <code>.part</code> files and the newest two days of closed and sealed
+files are read. If the state directory is lost and the newest archive data is older than that, the
+floor can be lower than numbers already used; keep the state directory with the archive, or start
+a fresh store.</p>
+<p><code>verify_state()</code> compares <code>flushed.json</code> and <code>seq_hwm</code> with the archive. It reads the marker first,
+then the archive, and then both files again: what was confirmed before must be on disk, and the
+state files only move forward, so a running writer never looks wrong. Records and damaged bytes
+past the marker are not reported, because the next writer repairs them.</p>
+<p>Archive readers, writers, sealers, and manifest scans use a configurable byte limit per JSON
+record. Batch readers re-resolve an hour whose path disappears before the first record is
+emitted. The archive roots and path components remain a trusted boundary.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT License
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["content.action.edit","content.code.copy","navigation.sections","navigation.top","search.highlight"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>

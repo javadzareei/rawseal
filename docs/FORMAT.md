@@ -3,7 +3,7 @@
 Everything a program needs to read and check a rawseal store, without reading rawseal's
 code. The [design notes](DESIGN.md) explain why the format looks this way; this page only
 says what is in each file. The folder tree and the life of an hour file are in the
-[README](../README.md#storage-layout-and-lifecycle).
+[README](https://github.com/javadzareei/rawseal#storage-layout-and-lifecycle).
 
 All timestamps are integer UTC milliseconds since the Unix epoch (`t`, `first_t`, `last_t`,
 `sealed_at`, `created_at`, and the `from_t`/`to_t` of a downtime entry). All hashes are
